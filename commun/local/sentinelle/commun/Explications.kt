@@ -43,7 +43,7 @@ object Explications {
             "• Utilisez un chargeur en bon état, de préférence celui d'origine.\n" +
             "• Regardez le téléphone chaque mois. Si l'écran se soulève, si le dos bombe ou si une odeur apparaît, n'utilisez plus ce téléphone, ne le percez pas et déposez-le dans un point de collecte.\n" +
             "• Évitez le soleil direct, surtout derrière une vitre. Si le téléphone chauffe, OldPhoneCam espace ses analyses dès 43 °C, puis ne garde qu'une caméra à 46 °C. Cela ne remplace pas l'ombre.\n" +
-            "• OldPhoneCam vous prévient à 45 °C, à 30 % de batterie et si la prise est débranchée. Elle ne détecte pas une batterie gonflée.",
+            "• OldPhoneCam vous prévient à 45 °C, à 30, 15 et 5 % de batterie et si la prise est débranchée. Elle ne détecte pas une batterie gonflée.",
     ))
 
     val SECURITE = Sujet("Comment la connexion est protégée", listOf(
@@ -74,6 +74,8 @@ object Explications {
             "Un VPN commercial, vendu pour naviguer sur Internet, ne donne pas accès à la caméra.",
         "Tor ou VPN ?" to
             "Tor convient à la plupart des gens : rien à installer, pas de compte et pas de place de VPN occupée. Choisissez un VPN privé si vous en avez déjà un ou si l'image à distance est trop lente.",
+        "Les nouvelles versions" to
+            "Une fois par jour, Alertes demande à GitHub, où OldPhoneCam est publiée, s'il existe une nouvelle version. GitHub voit alors l'adresse Internet de ce téléphone, mais rien sur votre caméra. Vous pouvez arrêter cette recherche sur l'accueil d'Alertes.",
         "Ce qui n'est pas protégé" to
             "• Téléphone d'Alertes perdu déverrouillé : il donne accès aux vidéos. Mettez-lui un code et, s'il est perdu, retirez-le des téléphones reconnus dans les réglages de la caméra.\n" +
             "• Caméra volée : les vidéos restent illisibles sans la phrase, mais leurs dates et leur type (personne, véhicule, bruit) sont visibles pour qui accède au stockage.\n" +

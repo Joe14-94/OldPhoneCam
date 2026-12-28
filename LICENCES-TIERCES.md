@@ -15,8 +15,8 @@ Le texte de la licence Apache 2.0 est dans `licences/Apache-2.0.txt`.
 
 ## Téléchargé à la compilation
 
-**Modèle EfficientDet-Lite2**, publié par TensorFlow (Google) et entraîné sur COCO. Il n'est pas dans ce dépôt : adresse et empreinte figurent dans `modele-PROVENANCE.txt`. Sa licence exacte n'a pas été confirmée par une page officielle. À vérifier avant de distribuer un APK qui le contient.
+**Modèle EfficientDet-Lite2**, publié par TensorFlow (Google) et entraîné sur COCO. Il n'est pas dans ce dépôt : adresse et empreinte figurent dans `modele-PROVENANCE.txt`. Licence Apache 2.0, d'après [la page de TensorFlow sur Kaggle](https://www.kaggle.com/models/tensorflow/efficientdet/tfLite/lite2-detection-metadata), consultée le 28/12/2026. Il est inclus dans l'APK.
 
 ## Non fourni
 
-**Messages parlés** créés avec une voix de Windows : leur droit de redistribution n'est pas établi.
+**Messages parlés** : le téléphone les crée avec sa propre synthèse vocale. Ceux de `voix.ps1` utilisent une voix de Windows, dont le droit de redistribution n'est pas établi : ne les mettez pas dans un APK publié.

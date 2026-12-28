@@ -322,7 +322,7 @@ function montrerEtat(s) {
   if (document.activeElement !== $('coin')) $('coin').value = s.coin;
   if (document.activeElement !== $('garder')) $('garder').value = s.tri;
   $('aideGarder').textContent = s.tri === 'utiles'
-    ? 'Un mouvement sans personne ni véhicule reconnu ne laisse aucune vidéo : une personne non reconnue ne laisserait aucune trace. Les bruits et les enregistrements demandés sont toujours gardés.'
+    ? 'Un mouvement sans personne ni véhicule reconnu ne laisse aucune vidéo : une personne non reconnue ne laisserait aucune trace. Les bruits, les enregistrements demandés et les changements brusques de toute l’image sont toujours gardés.'
     : 'Tout est gardé, ce qui permet de vérifier que la reconnaissance n’oublie personne.';
   const go = o => (o / 1e9).toFixed(1).replace('.', ',') + ' Go', k = s.stockage;
 $('texteVideos').textContent = `${k.clips} · ${go(k.octets)} sur ${go(k.octetsMax)}`;
@@ -953,7 +953,7 @@ for (const b of document.querySelectorAll('[data-message]')) b.addEventListener(
   if (!await demander('Diffuser dans la maison ?', b.textContent + ', au volume maximal.', 'Diffuser', '')) return;
   try {
     const r = await appel('/api/message', b.dataset.message);
-    $('voix').textContent = r.ok ? 'Message diffusé.' : 'Message non diffusé.';
+    $('voix').textContent = r.ok ? 'Message diffusé.' : 'Message non diffusé. Vérifiez que la synthèse vocale en français est installée sur le téléphone qui filme.';
   } catch { $('voix').textContent = 'Caméra injoignable : message non diffusé.'; }
 });
 

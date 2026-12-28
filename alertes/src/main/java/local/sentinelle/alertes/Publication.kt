@@ -1,0 +1,89 @@
+package local.sentinelle.alertes
+
+import android.content.Context
+import android.content.Intent
+import local.sentinelle.camera.coeur.Coffre
+import local.sentinelle.camera.coeur.Versions
+import local.sentinelle.camera.coeur.hex
+import local.sentinelle.commun.Installation
+import org.json.JSONObject
+import java.io.DataInputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Versions publiees sur GitHub. Ce telephone les cherche une fois par jour, sans rien envoyer sur la camera ni sur lui.
+ * La camera est mise a jour en premier : elle contient la version d'Alertes qui va avec, et la lui transmet ensuite.
+ */
+class Publication(val nom: String, private val url: String, private val sha256: String, private val taille: Int) {
+    private val texte get() = "$nom $url $sha256 $taille"
+
+    fun telecharger(): ByteArray {
+        val c = ouvrir(url)
+        try {
+            if (c.responseCode != 200) throw IOException("réponse ${c.responseCode}")
+            val o = ByteArray(taille)
+            DataInputStream(c.inputStream).readFully(o)
+            if (Coffre.sha256(o).hex() != sha256) throw IOException("fichier altéré")
+            return o
+        } finally { c.disconnect() }
+    }
+
+    companion object {
+        private const val API = "https://api.github.com/repos/Joe14-94/OldPhoneCam/releases/latest"
+        private const val FICHIERS = "https://github.com/Joe14-94/OldPhoneCam/releases/download/"
+        private const val CAMERA = "oldphonecam-camera.apk"
+        private const val JOUR = 86_400_000L
+
+        private fun ouvrir(u: String) = (URL(u).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000; readTimeout = 60_000; useCaches = false
+            setRequestProperty("User-Agent", "OldPhoneCam")
+        }
+
+        /** Version connue et plus recente que celle-ci, ou null. */
+        fun connue(c: Context): Publication? {
+            val m = Reglages(c).publiee?.split(' ') ?: return null
+            if (m.size != 4 || !Versions.plusRecente(m[0], Installation.nom(c))) return null
+            return Publication(m[0], m[1], m[2], m[3].toInt())
+        }
+
+        /** Interroge GitHub. Null si rien n'est publie, ou si la version publiee est incomplete. */
+        private fun lire(): Publication? {
+            val h = ouvrir(API)
+            try {
+                h.setRequestProperty("Accept", "application/vnd.github+json")
+                if (h.responseCode == 404) return null
+                if (h.responseCode != 200) throw IOException("réponse ${h.responseCode}")
+                val j = JSONObject(h.inputStream.bufferedReader().use { it.readText() })
+                val a = j.getJSONArray("assets")
+                val f = (0 until a.length()).map(a::getJSONObject).firstOrNull { it.getString("name") == CAMERA } ?: return null
+                val url = f.getString("browser_download_url")
+                val sha = f.optString("digest").removePrefix("sha256:")
+                val taille = f.getInt("size")
+                val nom = j.getString("tag_name").removePrefix("v")
+                if (!url.startsWith(FICHIERS) || ' ' in url || ' ' in nom || !Regex("[0-9a-f]{64}").matches(sha) || taille !in 1..30_000_000) return null
+                return Publication(nom, url, sha, taille)
+            } finally { h.disconnect() }
+        }
+
+        /** Garde la version trouvee. A appeler hors du fil d'affichage. */
+        @Synchronized
+        fun chercher(c: Context): Publication? {
+            val r = Reglages(c)
+            r.publiee = lire()?.texte
+            r.chercheeLe = System.currentTimeMillis()
+            return connue(c)
+        }
+
+        /** Une fois par jour au plus : previent une seule fois de chaque version. */
+        fun surveiller(c: Context) {
+            val r = Reglages(c)
+            if (!r.versions || System.currentTimeMillis() - r.chercheeLe in 0 until JOUR) return
+            val p = chercher(c) ?: return
+            if (r.annoncee == p.nom) return
+            r.annoncee = p.nom
+            Installation.avertir(c, "OldPhoneCam ${p.nom} est disponible", "Touchez pour mettre à jour la caméra et ce téléphone.", Intent(c, Ecran::class.java))
+        }
+    }
+}

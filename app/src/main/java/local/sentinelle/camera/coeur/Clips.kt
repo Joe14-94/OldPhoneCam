@@ -50,6 +50,8 @@ class Clips(
     private val maintenant: () -> Long = System::currentTimeMillis,
     /** Faux tant que la date du telephone est douteuse : aucune video n'est alors effacee selon son age. */
     private val dateFiable: () -> Boolean = { true },
+    /** Le telephone est presque plein, et les videos n'en sont pas la cause. */
+    private val aCourt: () -> Unit = {},
 ) {
     class Clip(val id: String, val octets: Long, val archive: Boolean, val mini: Boolean, val traces: Boolean, val photo: Boolean = false)
 
@@ -85,7 +87,11 @@ class Clips(
 
     @Synchronized
     fun ajouter(id: String, chiffre: ByteArray, mini: ByteArray? = null, traces: ByteArray? = null, photo: ByteArray? = null) {
-        ecrire(id, "vsc", chiffre, mini, traces, photo)
+        try { ecrire(id, "vsc", chiffre, mini, traces, photo) } catch (e: Exception) {
+            // Stockage plein : la nouvelle video prend la place des moins utiles.
+            if (!liberer(chiffre.size + MARGE)) throw e
+            ecrire(id, "vsc", chiffre, mini, traces, photo)
+        }
         oublierProvisoire(souche(id), sauf = id)
         change()
         purger()
@@ -178,10 +184,26 @@ class Clips(
         }
         var total = restants.sumOf { it.octets }
         // Le plus recent est toujours garde. Les autres partent du moins utile au plus utile, puis du plus ancien au plus recent.
-        for (c in restants.drop(1).reversed().sortedBy { interet(it.id) }) {
-            if (total <= octetsMax && libre() >= libreMin) break
-            if (effacer(c.id)) total -= c.octets
+        var nombre = restants.size
+        for (c in aEffacer(restants)) {
+            val trop = total > octetsMax
+            if (!trop && libre() >= libreMin) break
+            // Autre chose remplit le telephone : effacer toutes les videos n'y changerait rien.
+            if (!trop && nombre <= GARDEES) break
+            if (effacer(c.id)) { total -= c.octets; nombre-- }
         }
+        if (libre() < libreMin / 2) aCourt()
+    }
+
+    private fun aEffacer(l: List<Clip>) = l.drop(1).reversed().sortedBy { interet(it.id) }
+
+    /** Fait de la place pour une video qui n'a pas pu etre ecrite. */
+    private fun liberer(octets: Long): Boolean {
+        for (c in aEffacer(liste().filter { !it.archive })) {
+            if (libre() >= octets) break
+            effacer(c.id)
+        }
+        return libre() >= octets
     }
 
     /** [version] change a chaque ajout, suppression ou archivage : la page ne relit la liste qu'a ce moment. */
@@ -205,6 +227,10 @@ class Clips(
 
         /** Identifiant sans etiquette : le meme pour la copie provisoire et pour la video entiere. */
         fun souche(id: String) = id.split('-').take(4).joinToString("-")
+        /** Videos gardees meme si autre chose remplit le telephone. */
+        const val GARDEES = 20
+        /** Photo, miniature et positions. */
+        private const val MARGE = 1_000_000L
         private const val MINI = "mini"
         private const val TRACES = "traces"
         private const val PHOTO = "photo"

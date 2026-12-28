@@ -25,6 +25,7 @@ import android.util.Log
 import local.sentinelle.camera.coeur.AccesTor
 import local.sentinelle.camera.coeur.Adaptation
 import local.sentinelle.camera.coeur.Alertes
+import local.sentinelle.camera.coeur.Alimentation
 import local.sentinelle.camera.coeur.Appareil
 import local.sentinelle.camera.coeur.Chaleur
 import local.sentinelle.camera.coeur.Clips
@@ -59,7 +60,7 @@ class Veille : Service(), Appareil {
     private lateinit var reglages: Reglages
     private lateinit var clips: Clips
     private var cameras: Map<Face, Camera> = emptyMap()
-    private val alertes = Alertes(monotone = SystemClock::elapsedRealtime)
+    private val alertes by lazy { Alertes(monotone = SystemClock::elapsedRealtime, garde = File(filesDir, "alertes.txt")) }
     private val chaleur = Chaleur()
     private val reconnaissance by lazy { Reconnaissance(this) }
     private val hautParleur by lazy { HautParleur(this) }
@@ -117,7 +118,7 @@ class Veille : Service(), Appareil {
         val dossier = File(filesDir, "clips")
         val places = Adaptation.places(filesDir.usableSpace + (dossier.listFiles()?.sumOf { it.length() } ?: 0L))
         clips = Clips(dossier, octetsMax = places.videos, archivesMax = places.archives, libreMin = places.libre,
-            dateFiable = Horloge(File(filesDir, "horloge.txt"), monotone = SystemClock::elapsedRealtime)::fiable)
+            dateFiable = Horloge(File(filesDir, "horloge.txt"), monotone = SystemClock::elapsedRealtime)::fiable, aCourt = { alertes.ajouter(Alertes.PLACE) })
         verrou = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sentinelle:veille").apply { acquire() }
         @Suppress("DEPRECATION")
@@ -155,6 +156,7 @@ class Veille : Service(), Appareil {
                 } catch (e: Exception) { Log.e(TAG, "Serveur indisponible", e); Thread.sleep(5000) }
             }
         }
+        hautParleur.preparer()
         thread(name = "sante") { surveillerSante() }
         thread(name = "purge") { while (!detruit) { clips.purger(); try { Thread.sleep(3_600_000) } catch (_: Exception) {} } }
     }
@@ -254,18 +256,13 @@ class Veille : Service(), Appareil {
 
     /** Prise debranchee, batterie basse, chaleur : une alerte a chaque changement, pas a chaque mesure. */
     private fun surveillerSante() {
-        var branche: Boolean? = null
-        var basse = false
+        val alimentation = Alimentation()
         var chaud = false
         while (!detruit) {
             invitations.purger()
             val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             if (b != null) {
-                val prise = secteur(b)
-                if (branche != null && prise != branche) alertes.ajouter(if (prise) Alertes.REBRANCHE else Alertes.DEBRANCHE)
-                branche = prise
-                val niveau = b.getIntExtra(BatteryManager.EXTRA_LEVEL, 100)
-                if (niveau <= 30 && !basse) { basse = true; alertes.ajouter(Alertes.BATTERIE) } else if (niveau >= 38) basse = false
+                alimentation.mesurer(secteur(b), b.getIntExtra(BatteryManager.EXTRA_LEVEL, 100), SystemClock.elapsedRealtime()).forEach { alertes.ajouter(it) }
                 val temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
                 if (chaleur.mesurer(temp)) { Log.i(TAG, "Chaleur : palier ${chaleur.palier}, ${temp / 10} degres"); appliquer() }
                 if (temp >= 450 && !chaud) { chaud = true; alertes.ajouter(Alertes.CHALEUR) } else if (temp <= 400) chaud = false

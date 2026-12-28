@@ -14,8 +14,12 @@ import kotlin.concurrent.thread
 /** Joue la voix de l'utilisateur ou un message, au volume maximal. Son brut 16 kHz, mono, 16 bits. */
 class HautParleur(private val contexte: Context) {
     private val file = LinkedBlockingQueue<ByteArray>(40)
+    private val voix = Voix(contexte)
     private var fil: Thread? = null
     @Volatile private var silenceA = 0L
+
+    /** A appeler au demarrage du service. */
+    fun preparer() { thread(name = "voix") { try { voix.preparer() } catch (e: Exception) { Log.w(TAG, "Messages parles non prepares", e) } } }
 
     /** Vrai pendant la lecture et juste apres : le micro ne doit pas prendre cette voix pour une anomalie. */
     val parle get() = SystemClock.elapsedRealtime() < silenceA
@@ -29,12 +33,11 @@ class HautParleur(private val contexte: Context) {
         if (fil == null) fil = thread(name = "haut-parleur") { boucle() }
     }
 
-    /** Remplace ce qui est en cours par un message embarque. */
+    /** Remplace ce qui est en cours par un message. */
     fun message(nom: String): Boolean {
-        val wav = try { contexte.assets.open("voix/$nom.wav").use { it.readBytes() } } catch (_: Exception) { return false }
-        val debut = donnees(wav) ?: return false
+        val son = voix.lire(nom) ?: return false
         file.clear()
-        jouer(wav.copyOfRange(debut, wav.size))
+        jouer(son)
         return true
     }
 
@@ -73,17 +76,5 @@ class HautParleur(private val contexte: Context) {
         private const val TAG = "Sentinelle"
         private const val FREQUENCE = 16_000
         private const val RETOMBEE = 2_500L
-
-        /** Position des echantillons dans un fichier WAV. */
-        fun donnees(w: ByteArray): Int? {
-            var i = 12
-            while (i + 8 <= w.size) {
-                val taille = (0..3).sumOf { (w[i + 4 + it].toInt() and 255) shl (8 * it) }
-                if (String(w, i, 4) == "data") return i + 8
-                if (taille < 0) return null
-                i += 8 + taille + (taille and 1)
-            }
-            return null
-        }
     }
 }

@@ -28,6 +28,8 @@ Transforme un ancien téléphone Android en caméra de surveillance, sans compte
 
 ## Installation
 
+Télécharger la dernière version : [OldPhoneCam pour le téléphone qui filme](https://github.com/Joe14-94/OldPhoneCam/releases/latest/download/oldphonecam-camera.apk), [OldPhoneCam Alertes pour votre téléphone](https://github.com/Joe14-94/OldPhoneCam/releases/latest/download/oldphonecam-alertes.apk).
+
 Voir [INSTALLATION.md](INSTALLATION.md). **Lisez d'abord la partie sur la batterie** : un vieux téléphone branché en permanence peut voir sa batterie gonfler et prendre feu.
 
 ## Compiler
@@ -40,7 +42,7 @@ Il faut un JDK 17 et le SDK Android 36. Le premier lancement télécharge le mod
 
 L'APK se trouve dans `app/build/outputs/apk/release/`. Sans clé de publication, il est signé avec la clé d'essai de votre PC : gardez-le pour vous. Pour le distribuer, suivez [PUBLICATION.md](PUBLICATION.md).
 
-Les messages parlés ne sont pas fournis. Pour les créer sous Windows : `powershell -File voix.ps1`. Vous pouvez aussi déposer vos propres enregistrements WAV (mono, 16 bits, 16 kHz) dans `app/src/main/assets/voix/`, sous les noms `filme.wav` et `police.wav`.
+Les messages parlés sont créés par la synthèse vocale du téléphone qui filme : une voix française doit y être installée. Pour en fournir d'autres dans votre APK : `powershell -File voix.ps1` sous Windows, pour votre usage seulement, ou vos propres enregistrements WAV (16 bits) dans `app/src/main/assets/voix/`, sous les noms `filme.wav` et `police.wav`.
 
 ## Organisation
 

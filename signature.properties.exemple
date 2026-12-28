@@ -2,3 +2,5 @@
 fichier=../sentinelle-publication.jks
 alias=sentinelle
 motDePasse=
+# Facultatif : passage d'une ancienne cle a celle-ci (« apksigner rotate »), pour mettre a jour sans desinstaller.
+#lignee=../sentinelle-lignee.bin

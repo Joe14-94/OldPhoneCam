@@ -289,15 +289,14 @@ class ClipsTest {
         assertTrue(d.desarchiver(ids[0])); d.purger()
         assertTrue(d.liste().isEmpty() && dossier.root.list()!!.isEmpty())
     }
-    @Test fun `le manque de place efface les plus anciens, et une horloge fausse n'efface rien`() {
+    @Test fun `un telephone rempli par autre chose garde ses videos, et une horloge fausse n'efface rien`() {
         var libre = 100L
         val c = Clips(dossier.root, libreMin = 10, libre = { libre })
         for (i in 1..4) c.ajouter("2026122$i-000000-0000", ByteArray(10))
         File(dossier.root, "20261222-000000-0000.vsc").setLastModified(86_400_000)
         val v = c.resume(); c.purger(); assertEquals(4, c.liste().size); assertEquals(v, c.resume())
         libre = 0; c.purger()
-        assertEquals(listOf("20261224-000000-0000"), c.liste().map { it.id })
-        assertNotEquals(v, c.resume())
+        assertEquals("rempli par autre chose : rien n'est efface", 4, c.liste().size); assertEquals(v, c.resume())
     }
     @Test fun `l'etiquette du declencheur est acceptee et les anciens noms aussi`() {
         assertEquals("mb", Cause.etiquette(setOf(Cause.BRUIT, Cause.MOUVEMENT), false))
@@ -420,7 +419,7 @@ class AlertesTest {
     }
     @Test fun `les mouvements rapproches sont regroupes`() {
         var t = 0L
-        val a = Alertes { t }
+        val a = Alertes(monotone = { t })
         repeat(5) { a.ajouter(Alertes.MOUVEMENT); t += 10_000 }
         t += 60_000; a.ajouter(Alertes.MOUVEMENT)
         assertTrue("\"numero\":2" in a.attendre("", 0, 0))

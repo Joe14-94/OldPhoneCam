@@ -11,18 +11,22 @@ Android n'accepte une mise à jour que si elle porte la même signature. **Clé 
    ```
 
 2. Copiez `signature.properties.exemple` en `signature.properties` et complétez-le. Ce fichier est ignoré par Git.
-3. Compilez, puis contrôlez la signature :
+3. Lancez `bash publier.sh`. Il fait les tests, compile, signe et place dans `dist/` les deux APK et leurs empreintes. Le nom affiché doit être celui de votre clé, pas `Android Debug`.
 
-   ```
-   ./gradlew :app:testDebugUnitTest :app:assembleRelease :app:lintRelease :alertes:lintRelease
-   apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
-   ```
+### Remplacer une ancienne clé
 
-   Le nom affiché doit être celui de votre clé, pas `Android Debug`.
+Des téléphones ont déjà une version signée avec une autre clé ? Créez une fois la preuve de passage, puis ajoutez `lignee=` dans `signature.properties`. La mise à jour garde alors les vidéos et les réglages.
+
+```
+apksigner rotate --out ../sentinelle-lignee.bin \
+  --old-signer --ks ancienne.keystore --set-installed-data true --set-shared-uid false --set-permission false --set-rollback false --set-auth false \
+  --new-signer --ks ../sentinelle-publication.jks
+```
 
 ## Avant chaque version
 
 - Augmenter `versionCode` et `versionName` dans `app/build.gradle.kts` **et** `alertes/build.gradle.kts`.
 - Faire réussir les tests et les contrôles, puis essayer une mise à jour par-dessus la version précédente.
-- Joindre les APK et leurs empreintes SHA-256 à la version GitHub, avec les textes du dossier `licences/`.
+- Créer une « release » GitHub (un simple envoi de code ne prévient personne) avec l'étiquette `vX.Y.Z`, égale à `versionName`, et y joindre les fichiers de `dist/`, sans changer leurs noms : `oldphonecam-camera.apk` et `oldphonecam-alertes.apk`. Alertes la cherche chaque jour et prévient l'utilisateur.
+- Joindre aussi une archive du dossier `licences/`.
 - Vérifier l'absence de clé, d'adresse personnelle et d'image réelle dans les fichiers et les captures.

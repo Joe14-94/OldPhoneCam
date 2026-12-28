@@ -18,8 +18,8 @@ android {
         minSdk = 30
         // 34 volontairement : cibler 35 interdit de lancer la camera au demarrage.
         targetSdk = 34
-        versionCode = 24
-        versionName = "0.17.0"
+        versionCode = 25
+        versionName = "0.18.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
@@ -30,7 +30,7 @@ android {
             keyPassword = signature.getProperty("motDePasseCle") ?: signature.getProperty("motDePasse")
         }
     }
-    // Version installee : non debogable, donc illisible par « adb run-as ». Changer de cle oblige a desinstaller, donc a tout perdre.
+    // Version installee : non debogable, donc illisible par « adb run-as ». Changer de cle sans tout perdre demande une lignee : voir PUBLICATION.md.
     buildTypes { release { isDebuggable = false; isMinifyEnabled = false; signingConfig = signingConfigs.findByName("publication") ?: signingConfigs.getByName("debug") } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -76,7 +76,9 @@ androidComponents.onVariants { v ->
     val nom = v.name.replaceFirstChar { it.uppercase() }
     val t = tasks.register<Embarquer>("embarquerAlertes$nom") {
         dependsOn(":alertes:assemble$nom")
-        apk.from(rootProject.fileTree("alertes/build/outputs/apk/${v.name}") { include("*.apk") })
+        // « publier.sh » fournit l'application Alertes deja signee avec la cle de publication.
+        val signee = providers.gradleProperty("alertesSignee").orNull
+        if (signee != null) apk.from(signee) else apk.from(rootProject.fileTree("alertes/build/outputs/apk/${v.name}") { include("*.apk") })
     }
     v.sources.assets?.addGeneratedSourceDirectory(t, Embarquer::sortie)
 }

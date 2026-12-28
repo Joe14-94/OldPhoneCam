@@ -62,6 +62,7 @@ import local.sentinelle.camera.coeur.Durees
 import local.sentinelle.camera.coeur.Face
 import local.sentinelle.camera.coeur.Genre
 import local.sentinelle.camera.coeur.Objet
+import local.sentinelle.camera.coeur.Regard
 import local.sentinelle.camera.coeur.Repere
 import local.sentinelle.camera.coeur.Sorte
 import local.sentinelle.camera.coeur.Suivi
@@ -90,6 +91,9 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private var lecteur: ImageReader? = null
     private var format: MediaFormat? = null
     private var detecteur = Detecteur()
+    private val regard = Regard()
+    /** Toute l'image a change d'un coup pendant ce clip : peut-etre quelqu'un qui couvre la camera. */
+    private var bascule = false
     private val avant = ArrayDeque<Morceau>()
     private var clip: ArrayList<Morceau>? = null
     private var idClip = ""
@@ -148,7 +152,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     @Volatile var etat = "arretee"; private set
     @Volatile var capteur = if (face == Face.AVANT) 270 else 90; private set
 
-    fun demarrer() = h.post { if (!voulu) { voulu = true; ouvrir(); h.postDelayed(gardien, 10_000) } }
+    fun demarrer() = h.post { if (!voulu) { voulu = true; regard.oublier(); ouvrir(); h.postDelayed(gardien, 10_000) } }
 
     fun arreter() = h.post { voulu = false; h.removeCallbacks(gardien); h.removeCallbacks(reouvrir); finirClip(); fermer("coupee") }
 
@@ -361,7 +365,16 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         instantUs = image.timestamp / 1000 - decalage(image.timestamp / 1000)
         val n = versNv21(image)
         synchronized(verrouImage) { nv21 = n }
-        if (detecteur.analyser(Detecteur.grille(n, L_VUE, H_VUE), zones)) { evenement(t, Cause.MOUVEMENT); reconnaitre(t, n) }
+        val grille = Detecteur.grille(n, L_VUE, H_VUE)
+        if (detecteur.analyser(grille, zones)) {
+            evenement(t, Cause.MOUVEMENT)
+            if (detecteur.cadre == null) bascule = true
+            reconnaitre(t, n)
+        }
+        if (regard.analyser(grille, t)) {
+            Log.w(TAG, "Camera ${face.code} : vue perdue ou changee")
+            alertes.ajouter(Alertes.MASQUEE) { miniature() }
+        }
     }
 
     private fun evenement(t: Long, cause: Cause, signaler: Boolean = true) {
@@ -453,6 +466,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         causes.clear()
         sortes.clear()
         copies = 0
+        bascule = false
         traces = Traces()
         vignette = null
         imageVignette = null
@@ -485,7 +499,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val entiere = imageVignette
         val zone = zoneVignette
         val vues = traces
-        if (!provisoire && !Cause.aGarder(causes, analyse, tri)) { Log.i(TAG, "Clip ${face.code} non garde : ni personne ni vehicule"); return false }
+        if (!provisoire && !bascule && !Cause.aGarder(causes, analyse, tri)) { Log.i(TAG, "Clip ${face.code} non garde : ni personne ni vehicule"); return false }
         val debut = brut.indexOfFirst { it.cle }
         if (f == null || debut < 0 || brut.size - debut < 2) return false
         val angle = rotation()
@@ -503,7 +517,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
                 val photo = try { entiere?.let { miniature(it, null, zone) } } catch (e: Exception) { Log.w(TAG, "Clip sans photo", e); null }
                 livrer(Livraison(id, mp4(f, images, angle, son, decalage), mini, photo, positions, provisoire))
             }
-            catch (e: Throwable) { Log.e(TAG, if (provisoire) "Copie provisoire impossible" else "Clip perdu", e) }
+            catch (e: Throwable) { Log.e(TAG, if (provisoire) "Copie provisoire impossible" else "Clip perdu", e); if (!provisoire) alertes.ajouter(Alertes.STOCKAGE) }
         }
         return true
     }

@@ -91,6 +91,7 @@ class Serveur(
     private val tor: AccesTor = AccesTor(),
     private val invitations: Invitations = Invitations(),
     private val journal: Journal = Journal(),
+    private val demandeMax: Long = 30_000,
     private val page: (String) -> ByteArray?,
 ) {
     private val fils = ThreadPoolExecutor(1, 48, 30, TimeUnit.SECONDS, SynchronousQueue())
@@ -113,15 +114,34 @@ class Serveur(
                 val a = s.inetAddress
                 // Un seul appareil du reseau ne doit pas pouvoir occuper tout le serveur.
                 if (ouvertes.merge(a, 1, Int::plus)!! > PAR_ADRESSE) { liberer(a); fermer(s); continue }
-                try { fils.execute { try { servir(s) } finally { liberer(a) } } } catch (e: RejectedExecutionException) { liberer(a); fermer(s) }
+                accueillir(s)
+                try { fils.execute { try { servir(s) } finally { reconnue(s); liberer(a) } } } catch (e: RejectedExecutionException) { reconnue(s); liberer(a); fermer(s) }
             }
         }, "serveur").start()
+    }
+
+    /** Coupe les liaisons trop lentes. */
+    private val gardien = java.util.concurrent.ScheduledThreadPoolExecutor(4) { Thread(it, "gardien").apply { isDaemon = true } }.apply { removeOnCancelPolicy = true }
+    private fun couper(s: Socket, delaiMs: Long) = try { gardien.schedule({ fermer(s) }, delaiMs, TimeUnit.MILLISECONDS) } catch (_: RejectedExecutionException) { null }
+
+    /** Liaisons qui n'ont pas encore montre un jeton valable, de la plus ancienne a la plus recente. */
+    private val anonymes = LinkedHashSet<Socket>()
+    private fun reconnue(s: Socket) { synchronized(anonymes) { anonymes.remove(s) } }
+
+    /** Trop de liaisons anonymes : la plus ancienne de l'appareil qui en a le plus laisse sa place. */
+    private fun accueillir(s: Socket) {
+        val sortante = synchronized(anonymes) {
+            anonymes.add(s)
+            if (anonymes.size <= ANONYMES) null
+            else anonymes.groupBy { it.inetAddress }.values.maxBy { it.size }.first().also { anonymes.remove(it) }
+        }
+        if (sortante != null) couper(sortante, 0)
     }
 
     private val ouvertes = java.util.concurrent.ConcurrentHashMap<InetAddress, Int>()
     private fun liberer(a: InetAddress) { ouvertes.computeIfPresent(a) { _, n -> if (n > 1) n - 1 else null } }
 
-    fun arreter() { actif = false; try { ecoute.close() } catch (_: Exception) {}; fils.shutdownNow() }
+    fun arreter() { actif = false; try { ecoute.close() } catch (_: Exception) {}; fils.shutdownNow(); gardien.shutdownNow() }
 
     private fun fermer(s: Socket) { try { s.close() } catch (_: Exception) {} }
 
@@ -131,8 +151,13 @@ class Serveur(
             s.tcpNoDelay = true
             val entree = BufferedInputStream(s.getInputStream())
             repeat(1000) {
-                val r = lire(entree, origine(s)) ?: return
-                envoyer(s, repondre(r), r.methode == "HEAD")
+                // Le delai de la prise ne limite que chaque octet : celui-ci limite toute la demande.
+                var fin = couper(s, demandeMax)
+                val r = try { lire(entree, origine(s)) { fin?.cancel(false); reconnue(s); fin = couper(s, ENVOI_MAX) } } finally { fin?.cancel(false) } ?: return
+                val connue = sessions.valide(r.jeton) || jumelages.valide(r.entetes["x-alertes"])
+                if (connue) reconnue(s)
+                fin = couper(s, if (connue) ENVOI_MAX else ANONYME_MAX)
+                try { envoyer(s, repondre(r), r.methode == "HEAD") } finally { fin?.cancel(false) }
             }
         } catch (_: RequeteInvalide) {
             try { envoyer(s, texte(400, "Requete invalide"), false) } catch (_: Exception) {}
@@ -165,7 +190,7 @@ class Serveur(
         }
     }
 
-    private fun lire(e: InputStream, origine: String): Requete? {
+    private fun lire(e: InputStream, origine: String, grosse: () -> Unit): Requete? {
         val premiere = (ligne(e) ?: return null).split(' ')
         if (premiere.size != 3 || !premiere[1].startsWith("/")) throw RequeteInvalide()
         val entetes = HashMap<String, String>()
@@ -182,6 +207,7 @@ class Serveur(
         val limite = if (grande > 4096 && premiere[0] == "POST" && entetes["x-sentinelle"] == "1" &&
             sessions.valide(jeton(entetes))) grande else 4096
         if (taille !in 0..limite) throw RequeteInvalide()
+        if (limite > 4096) grosse()
         val corps = ByteArray(taille)
         var lu = 0
         while (lu < taille) {
@@ -366,12 +392,12 @@ class Serveur(
     private fun connexion(r: Requete): Reponse {
         val acces = String(r.corps).depuisHex()
         val souvenir = r.entetes["x-souvenir"]
-        val bloque = sessions.attente() > 0
-        val jeton = sessions.ouvrir(souvenir != null, souvenir == "application") { acces != null && acces.size == 32 && coffre.accesValide(acces) }
+        val bloque = sessions.attente(r.origine) > 0
+        val jeton = sessions.ouvrir(souvenir != null, souvenir == "application", r.origine) { acces != null && acces.size == 32 && coffre.accesValide(acces) }
         if (jeton != null) journal.noter(Journal.Acces.PHRASE, r.origine, sessions.identifiant(jeton) ?: "")
         if (jeton != null) return Reponse(200, JSON, "{}".toByteArray(),
             entetes = listOf("Set-Cookie: $COOKIE=$jeton; Max-Age=${if (souvenir != null) SOUVENIR else Sessions.DUREE / 1000}; $OPTIONS"))
-        val attente = sessions.attente()
+        val attente = sessions.attente(r.origine)
         journal.noter(if (bloque) Journal.Acces.BLOQUE else Journal.Acces.PHRASE_REFUSEE, r.origine)
         return if (attente > 0) json("""{"attente":${attente / 1000 + 1}}""", 429) else json("{}", 401)
     }
@@ -406,6 +432,10 @@ class Serveur(
         private const val SOUVENIR = 400L * 24 * 3600
         /** Un telephone en utilise sept au plus : six pour la page, une pour les alertes. */
         const val PAR_ADRESSE = 24
+        /** Liaisons sans jeton valable, tous appareils confondus. Le reste des fils sert aux telephones reconnus. */
+        const val ANONYMES = 24
+        private const val ANONYME_MAX = 300_000L
+        private const val ENVOI_MAX = 3_600_000L
         private const val TAILLE_VOIX = 64_000
         private const val TAILLE_MAJ = 30_000_000
 

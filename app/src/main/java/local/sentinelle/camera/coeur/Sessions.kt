@@ -22,22 +22,34 @@ class Sessions(
 ) {
     private val souvenirs = ArrayList(initiaux)
     private val actives = LinkedHashMap<String, Long>()
-    private var echecs = 0
-    private var bloqueJusqua = 0L
+    private class Essais(var echecs: Int = 0, var bloqueJusqua: Long = 0, var dernier: Long = 0)
+    /** Par appareil d'origine : les erreurs de l'un ne bloquent pas les autres. */
+    private val essais = HashMap<String, Essais>()
+
+    /** Un appareil peut prendre autant d'adresses IPv6 qu'il veut dans son reseau : elles comptent pour une. */
+    private fun source(origine: String): String {
+        val s = if (':' in origine) "ipv6" else origine
+        if (s in essais || essais.size < ORIGINES) return s
+        essais.values.removeAll { maintenant() - it.dernier > OUBLI }
+        return if (essais.size < ORIGINES) s else "autres"
+    }
 
     @Synchronized
-    fun attente(): Long = maxOf(0, bloqueJusqua - maintenant())
+    fun attente(origine: String = ""): Long = maxOf(0, (essais[source(origine)]?.bloqueJusqua ?: 0) - maintenant())
 
     /** Renvoie un jeton, ou null si l'acces est refuse ou bloque. [souvenir] : reste valable jusqu'a sa revocation. */
     @Synchronized
-    fun ouvrir(souvenir: Boolean = false, application: Boolean = false, valide: () -> Boolean): String? {
-        if (attente() > 0) return null
+    fun ouvrir(souvenir: Boolean = false, application: Boolean = false, origine: String = "", valide: () -> Boolean): String? {
+        if (attente(origine) > 0) return null
+        val s = source(origine)
         if (!valide()) {
-            echecs++
-            if (echecs >= 5) bloqueJusqua = maintenant() + minOf(900_000L, 30_000L shl minOf(5, echecs - 5))
+            val e = essais.getOrPut(s) { Essais() }
+            e.echecs++
+            e.dernier = maintenant()
+            if (e.echecs >= 5) e.bloqueJusqua = maintenant() + minOf(900_000L, 30_000L shl minOf(5, e.echecs - 5))
             return null
         }
-        echecs = 0
+        essais.remove(s)
         return creer(souvenir, application)
     }
 
@@ -104,5 +116,7 @@ class Sessions(
     companion object {
         const val DUREE = 12L * 3600 * 1000
         const val MAXIMUM = 20
+        private const val ORIGINES = 200
+        private const val OUBLI = 3_600_000L
     }
 }

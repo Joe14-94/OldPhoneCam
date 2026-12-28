@@ -1,29 +1,65 @@
 package local.sentinelle.camera.coeur
 
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
 /**
  * File d'evenements lue en attente longue par le telephone de l'utilisateur. Les miniatures restent en memoire vive
  * et ne sont servies qu'a une session ouverte : le jeton d'alertes n'y donne pas acces.
+ * [garde] : fichier ou les alertes, sans miniature, survivent a un redemarrage.
  */
-class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, private val monotone: () -> Long = maintenant) {
+class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, private val monotone: () -> Long = maintenant, private val garde: File? = null) {
     /** [instant] : horloge jamais remise a l'heure, pour regrouper sans risque de tout bloquer. */
     class Evenement(val numero: Long, val type: String, val heure: Long, val instant: Long, val objet: String?, val sorte: String?, var image: ByteArray?)
 
-    /** Change a chaque demarrage : le client sait ainsi que la numerotation est repartie de zero. */
+    /** Change a chaque demarrage : le client sait ainsi que la camera a redemarre. */
     val instance = Coffre.aleatoire(8).hex()
     private val verrou = Object()
     private val liste = ArrayDeque<Evenement>()
     private var numero = 0L
+    /** Demarrages precedents dont la numerotation continue ici : un telephone reprend la ou il en etait. */
+    private var precedentes = emptyList<String>()
+
+    init {
+        // « numero », « instances », puis une alerte par ligne.
+        try {
+            val l = garde?.takeIf { it.isFile }?.readLines().orEmpty()
+            if (l.size >= 2) {
+                numero = l[0].toLong()
+                precedentes = l[1].split(',').filter { it.isNotEmpty() }
+                l.drop(2).map { it.split(' ') }.forEach { m ->
+                    liste.addLast(Evenement(m[0].toLong(), m[1], m[2].toLong(), Long.MIN_VALUE / 2, m[3].ifEmpty { null }, m[4].ifEmpty { null }, null))
+                }
+            }
+        } catch (_: Exception) { liste.clear(); numero = 0; precedentes = emptyList() }
+    }
+
+    private fun garder() {
+        val f = garde ?: return
+        try {
+            val tmp = File(f.path + ".tmp")
+            val texte = (listOf("$numero", (listOf(instance) + precedentes).take(DEMARRAGES).joinToString(",")) +
+                liste.map { "${it.numero} ${it.type} ${it.heure} ${it.objet ?: ""} ${it.sorte ?: ""}" }).joinToString("\n")
+            FileOutputStream(tmp).use { it.write(texte.toByteArray()); it.fd.sync() }
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: Exception) { /* Stockage plein : l'alerte part quand meme. */ }
+    }
 
     /** [sorte] : type de vehicule. [objet] : « personne » ou « vehicule », en plus du type pour qu'une ancienne application Alertes affiche encore l'alerte.
      * Rend le numero de l'evenement, ou 0 s'il est regroupe avec un precedent. [image] n'est preparee que si elle sert. */
     fun ajouter(type: String, objet: String? = null, sorte: String? = null, image: () -> ByteArray? = { null }): Long = synchronized(verrou) {
         // Un mouvement ou un bruit continu ne doit pas inonder le telephone.
         if ((type == MOUVEMENT || type == BRUIT) && liste.any { it.type == type && it.objet == objet && monotone() - it.instant < 60_000 }) return 0
+        if (type == STOCKAGE && liste.any { it.type == type && monotone() - it.instant < 3_600_000 }) return 0
+        if (type == PLACE && liste.any { it.type == type && monotone() - it.instant < 86_400_000 }) return 0
         // Une miniature impossible ne doit jamais empecher l'alerte.
         val vue = try { image() } catch (_: Exception) { null }
         liste.addLast(Evenement(++numero, type, maintenant(), monotone(), objet, sorte, vue))
         for (e in liste.dropLast(IMAGES)) e.image = null
         while (liste.size > 100) liste.removeFirst()
+        garder()
         verrou.notifyAll()
         numero
     }
@@ -39,7 +75,7 @@ class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, pr
 
     /** Rend la main des qu'un evenement plus recent existe, ou a la fin du delai. */
     fun attendre(vue: String, depuis: Long, delaiMs: Long): String = synchronized(verrou) {
-        val apres = if (vue == instance) depuis else 0
+        val apres = if (vue == instance || vue in precedentes) depuis else 0
         val fin = System.nanoTime() + delaiMs * 1_000_000
         while (vue == instance && numero <= apres) {
             val reste = (fin - System.nanoTime()) / 1_000_000
@@ -58,6 +94,15 @@ class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, pr
         const val DEBRANCHE = "debranche"
         const val REBRANCHE = "rebranche"
         const val BATTERIE = "batterie"
+        private const val DEMARRAGES = 50
+        /** Batterie presque vide, en plus de BATTERIE. */
+        const val CRITIQUE = "critique"
+        /** Camera couverte, eblouie ou deplacee. */
+        const val MASQUEE = "masquee"
+        /** Une video n'a pas pu etre enregistree. */
+        const val STOCKAGE = "stockage"
+        /** Autre chose que les videos remplit le telephone. */
+        const val PLACE = "place"
         const val CHALEUR = "chaleur"
         const val ARME = "arme"
         const val DESARME = "desarme"

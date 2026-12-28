@@ -79,7 +79,7 @@ class Ecran : Activity() {
         override fun run() { etat?.let { val (t, ton) = liaison(); page.teinter(it, t, ton) }; rappeler(); main.postDelayed(this, 2_000) }
     }
 
-    private fun liaison() = when (Ecoute.joignable) {
+    private fun liaison() = if (Reglages(this).refuse) "● Ce téléphone n'est plus relié à la caméra" to Page.Ton.ALERTE else when (Ecoute.joignable) {
         true -> (if (Route.parTor) "● Connectée à distance, par Tor" else "● Connectée en Wi-Fi") to Page.Ton.BON
         false -> "● Caméra injoignable" to Page.Ton.ALERTE
         null -> "● Connexion…" to Page.Ton.NEUTRE
@@ -147,7 +147,9 @@ class Ecran : Activity() {
             }
         }
 
+        nouvelleVersion(r)
         miseAJour { Liaison(Route.adresse(this), r.empreinte) }
+        page.second(if (r.versions) "Ne plus chercher les versions sur GitHub" else "Chercher les versions sur GitHub chaque jour") { r.versions = !r.versions; afficher() }
 
         page.carte("Accès à distance")
         page.texte(if (r.torAdresse.isEmpty()) "Pas encore prêt. Gardez ce téléphone sur le Wi-Fi de la caméra une minute, puis rouvrez Alertes."
@@ -312,6 +314,34 @@ class Ecran : Activity() {
         }
     }
 
+    private var montree: String? = null
+
+    /** Version publiee sur GitHub : envoyee a la camera, qui transmet ensuite la sienne a Alertes. */
+    private fun nouvelleVersion(r: Reglages) {
+        val p = Publication.connue(this)
+        montree = p?.nom
+        if (p == null) return
+        page.carte("Version ${p.nom} disponible")
+        val suivi = page.texte("Ce téléphone la télécharge depuis GitHub et l'envoie à la caméra. Alertes se met à jour ensuite.")
+        page.principal("Mettre à jour") { b ->
+            AlertDialog.Builder(this).setTitle("Mettre à jour la caméra ?")
+                .setMessage("La surveillance s'interrompt quelques instants. Les vidéos et les réglages sont conservés. Si la caméra a Android 11, il faudra confirmer sur son écran.")
+                .setPositiveButton("Mettre à jour") { _, _ ->
+                    b.isEnabled = false
+                    suivi.text = "Téléchargement, puis envoi à la caméra… Plusieurs minutes à distance. Gardez cette page ouverte."
+                    thread {
+                        val t = try {
+                            val jeton = r.acces()?.first ?: throw java.io.IOException("ouvrez d'abord la caméra sur ce téléphone")
+                            val apk = p.telecharger()
+                            Liaison(Route.adresse(this), r.empreinte).mettreAJour(apk, jeton)?.let { "Refusée par la caméra : $it" }
+                                ?: "Installation lancée sur la caméra. Alertes se mettra à jour dans quelques minutes."
+                        } catch (e: java.io.IOException) { "Mise à jour impossible : ${e.message}" } catch (e: Exception) { "Mise à jour impossible." }
+                        runOnUiThread { suivi.text = t; b.isEnabled = true }
+                    }
+                }.setNegativeButton("Annuler", null).show()
+        }
+    }
+
     /** Version installee, et recherche automatique d'une nouvelle a chaque ouverture. */
     private fun miseAJour(liaison: () -> Liaison) {
         page.carte("Version ${Installation.nom(this)}")
@@ -342,7 +372,9 @@ class Ecran : Activity() {
                     val v = liaison().version()
                     if (v != null && v.code > Installation.version(this)) { trouvee = v; "La version ${v.nom} est disponible." } else "Votre application est à jour."
                 } catch (_: Exception) { "Caméra injoignable : recherche impossible pour le moment." }
-                runOnUiThread { suivi.text = t; b.text = trouvee?.let { "Installer la version ${it.nom}" } ?: "Rechercher une mise à jour"; b.isEnabled = true }
+                val r = Reglages(this)
+                val p = if (r.jumele && r.versions) try { Publication.chercher(this) } catch (_: Exception) { null } else null
+                runOnUiThread { if (p != null && p.nom != montree && !isDestroyed && !occupe && !lecture) { afficher(); return@runOnUiThread }; suivi.text = t; b.text = trouvee?.let { "Installer la version ${it.nom}" } ?: "Rechercher une mise à jour"; b.isEnabled = true }
             }
         }
         chercher()

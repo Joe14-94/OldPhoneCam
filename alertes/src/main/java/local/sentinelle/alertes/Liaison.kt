@@ -34,10 +34,18 @@ class Reglages(c: Context) {
     val jeton: String get() = p.getString("jeton", "")!!
     val jumele: Boolean get() = jeton.isNotEmpty()
     fun jumeler(adresse: String, empreinte: String, jeton: String) {
-        p.edit().putString("adresse", adresse).putString("empreinte", empreinte).putString("jeton", jeton).remove("lu").commit()
+        p.edit().putString("adresse", adresse).putString("empreinte", empreinte).putString("jeton", jeton).remove("lu").remove("refuse").commit()
     }
     /** Derniere version essayee : un refus ne doit pas provoquer un nouvel essai a chaque connexion. */
     var essai: Long get() = p.getLong("essai", 0); set(v) { p.edit().putLong("essai", v).apply() }
+    /** Recherche quotidienne des nouvelles versions sur GitHub. */
+    var versions: Boolean get() = p.getBoolean("versions", true); set(v) { p.edit().putBoolean("versions", v).apply() }
+    var publiee: String? get() = p.getString("publiee", null); set(v) { p.edit().putString("publiee", v).apply() }
+    var chercheeLe: Long get() = p.getLong("chercheeLe", 0); set(v) { p.edit().putLong("chercheeLe", v).apply() }
+    var annoncee: String? get() = p.getString("annoncee", null); set(v) { p.edit().putString("annoncee", v).apply() }
+
+    /** La camera ne reconnait plus ce telephone. Prevenir une fois suffit. */
+    var refuse: Boolean get() = p.getBoolean("refuse", false); set(v) { p.edit().putBoolean("refuse", v).commit() }
     fun oublier() { p.edit().clear().commit() }
 
     /** « instance/numero » de la derniere alerte affichee, ou null au premier contact. */
@@ -155,7 +163,16 @@ class Liaison(private val adresse: String, private val empreinte: String?) {
 
     class Reponse(val code: Int, val texte: String, val cookie: String?)
 
-    fun appeler(chemin: String, corps: String? = null, entetes: Map<String, String> = emptyMap(), attenteMs: Int = 60_000): Reponse {
+    fun appeler(chemin: String, corps: String? = null, entetes: Map<String, String> = emptyMap(), attenteMs: Int = 60_000) =
+        demander(chemin, corps?.toByteArray(), entetes, attenteMs)
+
+    /** Envoie une nouvelle version a la camera. Rend le refus, ou null si l'installation commence. */
+    fun mettreAJour(apk: ByteArray, jeton: String): String? {
+        val r = demander("/api/maj", apk, mapOf("Cookie" to "sentinelle=$jeton"), 300_000)
+        return when (r.code) { 200 -> null; 401 -> "la caméra ne reconnaît plus ce téléphone"; else -> r.texte.take(200) }
+    }
+
+    private fun demander(chemin: String, corps: ByteArray?, entetes: Map<String, String>, attenteMs: Int): Reponse {
         val c = URL("https://$adresse$chemin").openConnection() as HttpsURLConnection
         c.sslSocketFactory = fabrique
         // Le nom n'est pas compare : l'empreinte exacte du certificat l'est deja.
@@ -170,8 +187,8 @@ class Liaison(private val adresse: String, private val empreinte: String?) {
             if (corps != null) {
                 c.requestMethod = "POST"; c.doOutput = true
                 c.setRequestProperty("X-Sentinelle", "1")
-                c.setFixedLengthStreamingMode(corps.length)
-                c.outputStream.use { it.write(corps.toByteArray()) }
+                c.setFixedLengthStreamingMode(corps.size)
+                c.outputStream.use { it.write(corps) }
             }
             val code = c.responseCode
             val flux = if (code < 400) c.inputStream else c.errorStream

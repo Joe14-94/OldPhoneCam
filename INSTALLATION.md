@@ -11,14 +11,14 @@ Une batterie gardée à 100 % jour et nuit, surtout au chaud, s'use vite, peut g
 
 ## 2. Installer la caméra
 
-1. Installez l'APK d'OldPhoneCam sur le téléphone qui filme et ouvrez-le.
+1. Sur le téléphone qui filme, téléchargez [OldPhoneCam](https://github.com/Joe14-94/OldPhoneCam/releases/latest/download/oldphonecam-camera.apk) et ouvrez le fichier. Android demande d'autoriser votre navigateur à installer des applications : acceptez, puis retirez cette autorisation ensuite.
 2. Suivez les cinq étapes et accordez les autorisations demandées.
 3. Choisissez une phrase secrète d'au moins 14 caractères, par exemple cinq mots au hasard. **Notez-la en lieu sûr : elle ne peut être ni retrouvée ni changée.**
 4. Sur l'accueil d'OldPhoneCam, touchez « Garder les autorisations » et désactivez l'option d'Android pour les applications inutilisées. Sinon, Android peut retirer l'accès à la caméra après quelques mois.
 
 ## 3. Relier votre téléphone
 
-1. Installez OldPhoneCam Alertes sur votre téléphone, avec un APK signé par la même personne qu'OldPhoneCam.
+1. Sur votre téléphone, téléchargez et installez [OldPhoneCam Alertes](https://github.com/Joe14-94/OldPhoneCam/releases/latest/download/oldphonecam-alertes.apk). Les deux applications doivent venir de la même source.
 2. Sur la caméra, touchez « Afficher le QR code » et saisissez la phrase secrète.
 3. Scannez le code dans les dix minutes avec OldPhoneCam Alertes.
 4. **Touchez « Armer la surveillance » sur l'accueil d'OldPhoneCam ou d'Alertes. Après l'installation, la caméra est désarmée et ne filme pas.** L'état reste affiché sur les deux accueils.
@@ -36,6 +36,10 @@ Une batterie gardée à 100 % jour et nuit, surtout au chaud, s'use vite, peut g
 - **VPN privé** (WireGuard, Tailscale) : à installer vous-même sur les deux téléphones. Indiquez ensuite l'adresse VPN de la caméra dans Alertes.
 
 N'ouvrez jamais de port sur votre box pour OldPhoneCam.
+
+## Mises à jour
+
+Alertes cherche une nouvelle version sur GitHub une fois par jour et vous prévient. Touchez « Mettre à jour » : elle l'envoie à la caméra, puis se met à jour. Android peut demander une confirmation sur l'écran de la caméra. GitHub voit alors l'adresse Internet de votre téléphone. Vous pouvez arrêter cette recherche dans Alertes.
 
 ## Téléphone perdu ou volé
 

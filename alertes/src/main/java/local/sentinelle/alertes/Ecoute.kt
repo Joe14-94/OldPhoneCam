@@ -56,7 +56,7 @@ class Ecoute : Service() {
 
     override fun onStartCommand(i: Intent?, d: Int, id: Int): Int {
         if (!Reglages(this).jumele) { stopSelf(); return START_NOT_STICKY }
-        Reveil.programmer(this)
+        if (!Reglages(this).refuse) Reveil.programmer(this)
         // Le reveil periodique ecourte aussi une pause en cours.
         synchronized(signal) { signal.notifyAll() }
         // En veille, le delai d'attente d'Android ne s'ecoule pas : une liaison morte resterait ouverte des heures.
@@ -81,6 +81,8 @@ class Ecoute : Service() {
         var pause = 2_000L
         var aVerifier = true
         var prochainTor = 0L
+        var prochaineVersion = 0L
+        var prochainePublication = 0L
         Route.reveil = { synchronized(signal) { signal.notifyAll() } }
         while (!detruit) {
             val r = Reglages(this)
@@ -92,11 +94,13 @@ class Ecoute : Service() {
                 val rep = try { liaison.appeler("/api/alertes/$instance/$numero", entetes = mapOf("X-Alertes" to r.jeton), attenteMs = 70_000) } finally { attente = 0 }
                 veille.acquire(60_000)
                 if (rep.code == 401) {
-                    alerter(3, "alertes", "Jumelage refusé", "Rouvrez OldPhoneCam Alertes pour jumeler de nouveau ce téléphone.")
+                    joignable = null
+                    if (!r.refuse) { r.refuse = true; alerter(4, "alertes", "Ce téléphone n'est plus relié à la caméra", "Il ne reçoit plus d'alertes. Ouvrez OldPhoneCam Alertes pour le relier de nouveau.") }
                     stopSelf(); return
                 }
                 if (rep.code != 200) throw java.io.IOException("réponse ${rep.code}")
                 val j = JSONObject(rep.texte)
+                if (r.refuse) { r.refuse = false; notes.cancel(4); Reveil.programmer(this) }
                 if (vigie.contact(SystemClock.elapsedRealtime()) == Vigie.Avis.RETOUR) {
                     notes.cancel(2)
                     alerter(3, "infos", "La caméra répond de nouveau", heure(System.currentTimeMillis()))
@@ -120,12 +124,19 @@ class Ecoute : Service() {
                     }
                 premier = false
                 // La camera redemarre quand elle est mise a jour : c'est le moment de comparer les versions.
-                if (instance != j.getString("instance")) aVerifier = true
+                if (instance != j.getString("instance")) { aVerifier = true; prochaineVersion = 0 }
                 instance = j.getString("instance"); numero = j.getLong("numero")
                 "$instance/$numero".let { if (r.lu != it) r.lu = it }
                 pause = 2_000
+                if (SystemClock.elapsedRealtime() >= prochainePublication) {
+                    prochainePublication = SystemClock.elapsedRealtime() + 3_600_000
+                    thread(name = "publication") { try { Publication.surveiller(this) } catch (e: Exception) { Log.w(TAG, "GitHub injoignable : ${e.javaClass.simpleName}") } }
+                }
                 // Pas pendant que l'utilisateur regarde la camera : l'installation ferme l'application.
-                if (aVerifier && !Vue.visible) { aVerifier = false; verifierVersion(liaison, r) }
+                if (aVerifier && !Vue.visible && SystemClock.elapsedRealtime() >= prochaineVersion) {
+                    aVerifier = !verifierVersion(liaison, r)
+                    prochaineVersion = SystemClock.elapsedRealtime() + 1_800_000
+                }
             } catch (e: Exception) {
                 if (detruit) return
                 val maintenant = SystemClock.elapsedRealtime()
@@ -144,17 +155,22 @@ class Ecoute : Service() {
         }
     }
 
-    private fun verifierVersion(l: Liaison, r: Reglages) {
+    /** Faux si la camera ou le reseau a manque : a refaire plus tard. */
+    private fun verifierVersion(l: Liaison, r: Reglages): Boolean {
         try {
-            val v = l.version() ?: return
-            if (v.code <= Installation.version(this) || v.code == r.essai) return
+            val v = l.version() ?: return true
+            if (v.code <= Installation.version(this) || v.code == r.essai) return true
             if (!packageManager.canRequestPackageInstalls()) {
                 Installation.avertir(this, "Mise à jour ${v.nom} disponible", "Touchez pour l'installer.", Intent(this, Ecran::class.java))
-                return
+                return true
             }
+            val apk = l.telecharger(v)
+            // Apres le telechargement : seul un refus d'Android ne doit pas etre redemande.
             r.essai = v.code
-            Installation.lancer(this, l.telecharger(v))
-        } catch (e: Exception) { Log.w(TAG, "Mise a jour impossible", e) }
+            Installation.lancer(this, apk)
+        } catch (e: java.io.IOException) { Log.w(TAG, "Mise a jour remise a plus tard", e); return false }
+        catch (e: Exception) { Log.w(TAG, "Mise a jour impossible", e) }
+        return true
     }
 
     private fun enLigne(): Boolean {
@@ -175,8 +191,11 @@ class Ecoute : Service() {
         Alertes.BRUIT -> 16
         Alertes.PANNE -> 11
         Alertes.DEBRANCHE, Alertes.REBRANCHE -> 12
-        Alertes.BATTERIE -> 13
+        Alertes.BATTERIE, Alertes.CRITIQUE -> 13
         Alertes.CHALEUR -> 14
+        Alertes.MASQUEE -> 18
+        Alertes.STOCKAGE -> 19
+        Alertes.PLACE -> 20
         else -> 15
     }
 
@@ -202,6 +221,10 @@ class Ecoute : Service() {
             Alertes.DEBRANCHE -> alerter(12, "alertes", "Alimentation de la caméra coupée", h)
             Alertes.REBRANCHE -> alerter(12, "infos", "Alimentation de la caméra rétablie", h)
             Alertes.BATTERIE -> alerter(13, "alertes", "Batterie de la caméra faible", h)
+            Alertes.CRITIQUE -> alerter(13, "alertes", "Batterie de la caméra presque vide", h)
+            Alertes.MASQUEE -> alerter(18, "alertes", MASQUEE, h)
+            Alertes.STOCKAGE -> alerter(19, "alertes", "Une vidéo n'a pas pu être enregistrée", h)
+            Alertes.PLACE -> alerter(20, "alertes", "La caméra n'a presque plus de place", h)
             Alertes.CHALEUR -> alerter(14, "alertes", "La caméra chauffe trop : mettez-la à l'ombre", h)
             Alertes.ARME -> alerter(15, "infos", "Surveillance armée", h)
             Alertes.DESARME -> alerter(15, "infos", "Surveillance désarmée", h)
@@ -216,6 +239,7 @@ class Ecoute : Service() {
         val (id, titre) = when (type) {
             Alertes.MOUVEMENT -> ident(type, objet) to titreMouvement(objet, sorte)
             Alertes.BRUIT -> 16 to "Bruit détecté"
+            Alertes.MASQUEE -> 18 to MASQUEE
             else -> return
         }
         val cle = "$instance/$numero"
@@ -275,6 +299,7 @@ class Ecoute : Service() {
 
     companion object {
         private const val TAG = "SentinelleAlertes"
+        private const val MASQUEE = "Caméra masquée, déplacée ou sans lumière"
         /** Dernier contact avec la camera ; null tant qu'il n'a pas ete essaye. */
         @Volatile var joignable: Boolean? = null; private set
         /** Surveillance active ou non ; null si on ne le sait pas. */
@@ -288,7 +313,7 @@ class Ecoute : Service() {
 /** Relance l'ecoute au demarrage et environ toutes les dix minutes, meme en veille. */
 class Reveil : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (!Reglages(c).jumele) return
+        if (!Reglages(c).jumele || Reglages(c).refuse) return
         programmer(c)
         try { Ecoute.lancer(c) } catch (e: Exception) { Log.e("SentinelleAlertes", "Relance refusee", e) }
     }
