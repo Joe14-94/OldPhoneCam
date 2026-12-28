@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fond">#F3F5FA</color>
+    <color name="carte">#FFFFFF</color>
+    <color name="texte">#141A26</color>
+    <color name="doux">#5A6474</color>
+    <color name="creux">#EDF0F7</color>
+    <color name="action">#2F5BE0</color>
+    <color name="sur_action">#FFFFFF</color>
+    <color name="voile">#E6ECFD</color>
+    <color name="bon">#137A4B</color>
+    <color name="bon_fond">#DFF5E9</color>
+    <color name="alerte">#9A5200</color>
+    <color name="alerte_fond">#FDEBD3</color>
+    <color name="danger">#C02B2B</color>
+    <bool name="clair">true</bool>
+    <style name="Sentinelle" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@color/fond</item>
+        <item name="android:colorAccent">@color/action</item>
+        <item name="android:statusBarColor">@color/fond</item>
+        <item name="android:navigationBarColor">@color/fond</item>
+        <item name="android:windowLightStatusBar">@bool/clair</item>
+        <item name="android:windowLightNavigationBar">@bool/clair</item>
+    </style>
+</resources>

@@ -1,0 +1,5 @@
+app/src/main/assets/modele/objets.tflite : EfficientDet-Lite2 entraine sur COCO, publie par TensorFlow (Google).
+Source : https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/object_detection/android/lite-model_efficientdet_lite2_detection_metadata_1.tflite
+Telecharge le 28/12/2026. SHA-256 : 6fd32c84ab1eb0f7e7f3a7a20a20d7df1530daa8378728f7c79571096286bd52
+Entree : 448 x 448, RGB, 8 bits. Sorties : cadres (haut, gauche, bas, droite), classes, scores, nombre.
+Moteur : com.google.ai.edge.litert:litert:1.4.2 (depot Maven de Google).

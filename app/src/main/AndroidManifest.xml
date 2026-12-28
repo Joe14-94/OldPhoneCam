@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Sans cela, certains telephones endorment la surveillance. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Seulement pour se remplacer soi-meme par une version plus recente de meme signature. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Reprise de la surveillance apres un redemarrage ou une mise a jour. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-feature android:name="android.hardware.camera" android:required="true" />
+
+    <queries><package android:name="local.sentinelle.alertes" /></queries>
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/sauvegarde"
+        android:icon="@mipmap/logo"
+        android:label="@string/nom"
+        android:largeHeap="true"
+        android:theme="@style/Sentinelle">
+        <activity android:name=".Ecran" android:exported="true" android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".Reprise" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" />
+        <service android:name=".Veille" android:exported="false" android:foregroundServiceType="camera|microphone" />
+        <!-- Ne donne que l'empreinte publique du certificat, a une application de meme signature. -->
+        <provider android:name=".Identite" android:authorities="local.sentinelle.camera.identite" android:exported="true" />
+        <receiver android:name=".Demarrage" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
+        <receiver android:name="local.sentinelle.commun.SuiviInstallation" android:exported="false" />
+    </application>
+</manifest>

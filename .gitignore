@@ -1,0 +1,20 @@
+.gradle/
+.kotlin/
+build/
+livraison/
+local.properties
+*.apk
+*.aab
+
+# Secrets : ne jamais publier.
+signature.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# Telecharge ou cree a la compilation.
+app/src/main/assets/modele/*.tflite
+app/src/main/assets/voix/filme.wav
+app/src/main/assets/voix/police.wav

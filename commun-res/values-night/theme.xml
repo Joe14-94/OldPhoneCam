@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fond">#0D1118</color>
+    <color name="carte">#171D28</color>
+    <color name="texte">#EEF2F8</color>
+    <color name="doux">#A3AEC0</color>
+    <color name="creux">#202838</color>
+    <color name="action">#93B1FF</color>
+    <color name="sur_action">#0B1430</color>
+    <color name="voile">#223056</color>
+    <color name="bon">#7FE0AE</color>
+    <color name="bon_fond">#143425</color>
+    <color name="alerte">#FFC987</color>
+    <color name="alerte_fond">#3B2A12</color>
+    <color name="danger">#FF9D97</color>
+    <bool name="clair">false</bool>
+</resources>

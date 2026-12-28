@@ -1,0 +1,7 @@
+arm64-v8a/libTor.so : Tor 0.4.9.18, Tor Expert Bundle 16.0.4 pour Android aarch64, publie par le projet Tor.
+Archive : tor-expert-bundle-android-aarch64-16.0.4.tar.gz
+SHA-256 de l'archive : b2f633359e1484912cd4edf5ea1290aebb0a9f3f1993f4efcf73cb8fe3e9b9b0 (present dans sha256sums-signed-build.txt)
+SHA-256 de libTor.so : 21a1fe7c9fe71a8895adf4b60d0491173e043c40ad63905a2f86b22ef26c0822 (identique au fichier de l'archive)
+Signature verifiee le 28/12/2026 avec cle.asc (EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290, Tor Browser Developers) :
+  gpg --import cle.asc
+  gpg --verify tor-expert-bundle-android-aarch64-16.0.4.tar.gz.asc tor-expert-bundle-android-aarch64-16.0.4.tar.gz

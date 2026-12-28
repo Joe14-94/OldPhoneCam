@@ -1,0 +1,43 @@
+# Installer OldPhoneCam
+
+## 1. Protéger la batterie
+
+Une batterie gardée à 100 % jour et nuit, surtout au chaud, s'use vite, peut gonfler et prendre feu. C'est le principal danger.
+
+- **Solution conseillée : limiter la charge entre 40 et 60 %.** Android ne le permet pas à une application ordinaire. Il faut rooter le téléphone, puis installer un réglage propre au modèle. Celui du dossier `batterie/` n'a été essayé que sur le Xiaomi Mi 8 : **ne l'utilisez pas tel quel sur un autre modèle**.
+- **Avant de rooter :** l'opération efface le téléphone, peut le rendre inutilisable et affaiblit ses protections. Consacrez-le à OldPhoneCam.
+- **Sans root :** activez la limite de charge d'Android si elle existe (80 ou 85 %), ou utilisez une prise programmable. La protection est moins bonne.
+- **Toujours :** retirez la coque, posez le téléphone sur une surface qui ne brûle pas, évitez le soleil et contrôlez-le chaque mois. S'il gonfle, ne l'utilisez plus et ne le percez pas.
+
+## 2. Installer la caméra
+
+1. Installez l'APK d'OldPhoneCam sur le téléphone qui filme et ouvrez-le.
+2. Suivez les cinq étapes et accordez les autorisations demandées.
+3. Choisissez une phrase secrète d'au moins 14 caractères, par exemple cinq mots au hasard. **Notez-la en lieu sûr : elle ne peut être ni retrouvée ni changée.**
+4. Sur l'accueil d'OldPhoneCam, touchez « Garder les autorisations » et désactivez l'option d'Android pour les applications inutilisées. Sinon, Android peut retirer l'accès à la caméra après quelques mois.
+
+## 3. Relier votre téléphone
+
+1. Installez OldPhoneCam Alertes sur votre téléphone, avec un APK signé par la même personne qu'OldPhoneCam.
+2. Sur la caméra, touchez « Afficher le QR code » et saisissez la phrase secrète.
+3. Scannez le code dans les dix minutes avec OldPhoneCam Alertes.
+4. **Touchez « Armer la surveillance » sur l'accueil d'OldPhoneCam ou d'Alertes. Après l'installation, la caméra est désarmée et ne filme pas.** L'état reste affiché sur les deux accueils.
+
+## 4. Vérifier avant de partir
+
+- Passez devant la caméra et attendez l'alerte.
+- Attendez que l'accès à distance soit prêt, coupez le Wi-Fi de votre téléphone, puis ouvrez l'image.
+- Redémarrez la caméra et vérifiez que la surveillance reprend seule.
+- Laissez tourner quelques jours chez vous.
+
+## Accès à distance
+
+- **Tor**, inclus : rien à régler et aucun port à ouvrir. Seuls les téléphones reliés ont la clé nécessaire pour joindre la caméra. L'image est plus lente.
+- **VPN privé** (WireGuard, Tailscale) : à installer vous-même sur les deux téléphones. Indiquez ensuite l'adresse VPN de la caméra dans Alertes.
+
+N'ouvrez jamais de port sur votre box pour OldPhoneCam.
+
+## Téléphone perdu ou volé
+
+- **Téléphone d'Alertes :** révoquez-le dans les réglages de la caméra. S'il était déverrouillé, considérez que les vidéos existantes ont pu être lues.
+- **Caméra :** les vidéos restent illisibles sans la phrase, mais leurs dates et leur type sont visibles pour qui accède au stockage.

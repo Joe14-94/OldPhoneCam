@@ -1,0 +1,108 @@
+package local.sentinelle.camera.coeur
+
+/** Telephone reconnu durablement. La camera ne garde que l'empreinte de son jeton. [parrain] : telephone qui l'a invite, ou vide. */
+class Souvenir(val empreinte: String, val application: Boolean, val cree: Long, val vu: Long, val parrain: String = "") {
+    val id get() = empreinte.take(16)
+    val texte get() = "$empreinte:${if (application) 1 else 0}:$cree:$vu" + if (parrain.isEmpty()) "" else ":$parrain"
+
+    companion object {
+        fun lire(t: String): Souvenir? {
+            val m = t.split(':')
+            if (m.size !in 4..5 || m[0].length != 64) return null
+            return Souvenir(m[0], m[1] == "1", m[2].toLongOrNull() ?: return null, m[3].toLongOrNull() ?: return null, m.getOrElse(4) { "" })
+        }
+    }
+}
+
+/** Sessions de consultation et blocage progressif apres plusieurs echecs. */
+class Sessions(
+    initiaux: List<Souvenir> = emptyList(),
+    private val enregistrer: (List<Souvenir>) -> Unit = {},
+    private val maintenant: () -> Long = System::currentTimeMillis,
+) {
+    private val souvenirs = ArrayList(initiaux)
+    private val actives = LinkedHashMap<String, Long>()
+    private var echecs = 0
+    private var bloqueJusqua = 0L
+
+    @Synchronized
+    fun attente(): Long = maxOf(0, bloqueJusqua - maintenant())
+
+    /** Renvoie un jeton, ou null si l'acces est refuse ou bloque. [souvenir] : reste valable jusqu'a sa revocation. */
+    @Synchronized
+    fun ouvrir(souvenir: Boolean = false, application: Boolean = false, valide: () -> Boolean): String? {
+        if (attente() > 0) return null
+        if (!valide()) {
+            echecs++
+            if (echecs >= 5) bloqueJusqua = maintenant() + minOf(900_000L, 30_000L shl minOf(5, echecs - 5))
+            return null
+        }
+        echecs = 0
+        return creer(souvenir, application)
+    }
+
+    /** Acces donne par une invitation deja verifiee. */
+    @Synchronized
+    fun accorder(application: Boolean, parrain: String = ""): String = creer(true, application, parrain)
+
+    private fun creer(souvenir: Boolean, application: Boolean, parrain: String = ""): String {
+        val jeton = Coffre.aleatoire(32).hex()
+        val cle = Coffre.sha256(jeton.toByteArray()).hex()
+        if (souvenir) {
+            souvenirs.add(Souvenir(cle, application, maintenant(), maintenant(), parrain))
+            while (souvenirs.size > MAXIMUM) souvenirs.remove(souvenirs.minBy { it.vu })
+            enregistrer(souvenirs.toList())
+            return jeton
+        }
+        actives[cle] = maintenant() + DUREE
+        while (actives.size > 10) actives.remove(actives.keys.first())
+        return jeton
+    }
+
+    @Synchronized
+    fun valide(jeton: String?): Boolean {
+        val cle = Coffre.sha256((jeton ?: return false).toByteArray()).hex()
+        val n = souvenirs.indexOfFirst { it.empreinte == cle }
+        if (n >= 0) {
+            val s = souvenirs[n]
+            // Date de derniere visite, ecrite au plus une fois par heure.
+            if (maintenant() - s.vu !in 0..3_600_000L) {
+                souvenirs[n] = Souvenir(cle, s.application, s.cree, maintenant(), s.parrain)
+                enregistrer(souvenirs.toList())
+            }
+            return true
+        }
+        val fin = actives[cle] ?: return false
+        if (fin < maintenant()) { actives.remove(cle); return false }
+        return true
+    }
+
+    @Synchronized
+    fun fermer(jeton: String?) {
+        val cle = Coffre.sha256((jeton ?: return).toByteArray()).hex()
+        actives.remove(cle)
+        if (souvenirs.removeAll { it.empreinte == cle }) enregistrer(souvenirs.toList())
+    }
+
+    @Synchronized
+    fun liste(): List<Souvenir> = souvenirs.toList()
+
+    /** Identifiant du telephone reconnu, ou null pour une session ordinaire. */
+    @Synchronized
+    fun identifiant(jeton: String?): String? {
+        val cle = Coffre.sha256((jeton ?: return null).toByteArray()).hex()
+        return souvenirs.firstOrNull { it.empreinte == cle }?.id
+    }
+
+    @Synchronized
+    fun revoquer(id: String): Boolean {
+        if (!souvenirs.removeAll { it.id == id }) return false
+        enregistrer(souvenirs.toList())
+        return true
+    }
+
+    companion object {
+        const val DUREE = 12L * 3600 * 1000
+        const val MAXIMUM = 20
+    }
+}

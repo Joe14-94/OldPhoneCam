@@ -1,0 +1,117 @@
+package local.sentinelle.commun
+
+import android.app.Activity
+import android.content.res.ColorStateList
+import android.graphics.Matrix
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/** Briques visuelles communes aux deux applications : memes couleurs et memes formes que la page de la camera. */
+class Page(private val a: Activity) {
+    enum class Ton(val texte: String, val fond: String) { BON("bon", "bon_fond"), ALERTE("alerte", "alerte_fond"), NEUTRE("doux", "creux") }
+
+    private val colonne = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(32)) }
+    private var cible: LinearLayout = colonne
+
+    private val defilement = ScrollView(a).apply { fitsSystemWindows = true; isVerticalScrollBarEnabled = false; addView(colonne) }
+
+    init { a.setContentView(defilement) }
+
+    private fun dp(n: Int) = (n * a.resources.displayMetrics.density).toInt()
+    private fun id(nom: String, genre: String) = a.resources.getIdentifier(nom, genre, a.packageName)
+    private fun couleur(nom: String) = a.getColor(id(nom, "color"))
+    private fun forme(nom: String, rayon: Int) = GradientDrawable().apply { setColor(couleur(nom)); cornerRadius = dp(rayon).toFloat() }
+    private fun <V : View> poser(v: V, haut: Int = 0, largeur: Int = ViewGroup.LayoutParams.MATCH_PARENT): V {
+        cible.addView(v, LinearLayout.LayoutParams(largeur, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(haut) })
+        return v
+    }
+
+    fun vider() { colonne.removeAllViews(); cible = colonne }
+    /** Nouvelle page : la lecture reprend au debut. */
+    fun haut() = defilement.post { defilement.scrollTo(0, 0) }
+
+    fun entete(titre: String, detail: String) {
+        val l = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(12), dp(4), dp(18)) }
+        l.addView(ImageView(a).apply {
+            setImageResource(id("dessin", "drawable")); background = forme("fond_logo", 16); scaleType = ImageView.ScaleType.MATRIX
+            // Le dessin de l'icone a une grande marge : on l'agrandit pour remplir la vignette.
+            imageMatrix = Matrix().apply { setScale(.76f, .76f); postTranslate(dp(-15).toFloat(), dp(-15).toFloat()) }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; clipToOutline = true
+        }, LinearLayout.LayoutParams(dp(52), dp(52)))
+        val t = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
+        t.addView(brut(titre, 24f, "texte", true).apply { isAccessibilityHeading = true })
+        t.addView(brut(detail, 14f, "doux"))
+        l.addView(t)
+        colonne.addView(l)
+    }
+
+    /** Ouvre un bloc : tout ce qui suit s'y range, jusqu'au bloc suivant. */
+    fun carte(titre: String? = null) {
+        cible = colonne
+        cible = poser(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; background = forme("carte", 22); setPadding(dp(20), dp(18), dp(20), dp(20)) }, 12)
+        if (titre != null) poser(brut(titre, 17f, "texte", true).apply { isAccessibilityHeading = true })
+    }
+
+    private fun brut(t: String, taille: Float, teinte: String, gras: Boolean = false) = TextView(a).apply {
+        text = t; textSize = taille; setTextColor(couleur(teinte)); setLineSpacing(0f, 1.12f)
+        if (gras) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+
+    /** Un texte vide ne prend pas de place ; il reapparait des qu'il est rempli. */
+    fun texte(t: String) = poser(brut(t, 15f, "doux"), 6).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+    fun fort(t: String, taille: Float = 20f) = poser(brut(t, taille, "texte", true).apply { setTextIsSelectable(true) }, 8)
+    /** QR code : toujours sur fond blanc, meme en mode sombre. */
+    fun qr(texte: String, description: String) = poser(ImageView(a).apply {
+        setImageBitmap(QrCode.dessiner(texte, 1000)); adjustViewBounds = true; contentDescription = description
+    }, 12)
+
+    /** Un releve : son nom, puis sa valeur juste en dessous. */
+    fun mesure(nom: String, valeur: String) { poser(brut(nom, 14f, "doux"), 14); poser(brut(valeur, 16f, "texte", true).apply { setTextIsSelectable(true) }, 1) }
+    fun code(t: String) = poser(brut(t, 13f, "doux").apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }, 8)
+
+    fun pastille(t: String, ton: Ton) = poser(brut(t, 14f, ton.texte, true).apply { setPadding(dp(12), dp(6), dp(12), dp(6)); teinter(this, t, ton) }, 6, ViewGroup.LayoutParams.WRAP_CONTENT)
+    fun teinter(v: TextView, t: String, ton: Ton) { v.text = t; v.setTextColor(couleur(ton.texte)); v.background = forme(ton.fond, 99) }
+
+    private fun bouton(t: String, encre: String, fond: String?, action: (Button) -> Unit) = Button(a).apply {
+        text = t; isAllCaps = false; textSize = 16f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        val c = couleur(encre)
+        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(c and 0xffffff or 0x66000000, c)))
+        background = RippleDrawable(ColorStateList.valueOf(c and 0xffffff or 0x33000000), fond?.let { forme(it, 16) }, forme("texte", 16))
+        stateListAnimator = null; minHeight = dp(52); setPadding(dp(16), dp(12), dp(16), dp(12))
+        setOnClickListener { action(this) }
+    }
+
+    fun principal(t: String, action: (Button) -> Unit) = poser(bouton(t, "sur_action", "action", action), 14)
+    fun second(t: String, action: (Button) -> Unit) = poser(bouton(t, "action", "voile", action), 10)
+    fun discret(t: String, danger: Boolean = false, action: (Button) -> Unit) = poser(bouton(t, if (danger) "danger" else "action", null, action), 6)
+
+    fun champ(titre: String, exemple: String, type: Int): EditText {
+        val etiquette = poser(brut(titre, 14f, "texte", true), 16)
+        return poser(EditText(a).apply {
+            id = View.generateViewId(); etiquette.labelFor = id
+            hint = exemple; inputType = InputType.TYPE_CLASS_TEXT or type; isSaveEnabled = false; textSize = 16f
+            setTextColor(couleur("texte")); setHintTextColor(couleur("doux")); background = forme("creux", 14); setPadding(dp(16), dp(14), dp(16), dp(14))
+        }, 6)
+    }
+}

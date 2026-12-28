@@ -1,0 +1,76 @@
+package local.sentinelle.camera.coeur
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class AppairageTest {
+    @get:Rule val dossier = TemporaryFolder()
+    private val empreinte = ByteArray(32) { it.toByte() }
+    private val cle = ByteArray(32) { (it * 7).toByte() }
+    private val onion = "a".repeat(56) + ".onion"
+    private fun invitation(tor: Boolean) = Invitation("192.168.1.20:8443", empreinte, torAdresse = if (tor) onion else "", torPrive = if (tor) ByteArray(32) { 9 } else null)
+
+    @Test fun `le QR code transmet tout, avec ou sans Tor`() {
+        for (tor in listOf(false, true)) {
+            val i = invitation(tor); val l = Invitation.lire(i.texte())!!
+            assertEquals(i.adresse, l.adresse); assertArrayEquals(empreinte, l.empreinte); assertEquals(i.id, l.id)
+            assertEquals(i.torAdresse, l.torAdresse); assertArrayEquals(i.torPrive, l.torPrive)
+            assertArrayEquals(cle, l.ouvrir(i.sceller(cle)))
+            assertTrue(i.texte().length < 400)
+        }
+    }
+
+    @Test fun `un autre secret n'ouvre rien`() {
+        val a = invitation(false); val b = invitation(false)
+        assertNotEquals(a.id, b.id)
+        assertThrows(Exception::class.java) { b.ouvrir(a.sceller(cle)) }
+        // Ce que recoit la camera ne contient ni le secret, ni la cle.
+        val recu = a.id + a.sceller(cle)
+        assertFalse(a.secret.hex() in recu); assertFalse(cle.hex() in recu)
+    }
+
+    @Test fun `les QR codes etrangers ou abimes sont refuses`() {
+        val t = invitation(true).texte()
+        for (x in listOf("", "https://exemple.fr", "SENTINELLE1:", "SENTINELLE1:!!!", "SENTINELLE1:AAAA", t.dropLast(5), t + "AAAA", "SENTINELLE2:" + t.substringAfter(':'), "SENTINELLE1:" + "A".repeat(5000)))
+            assertNull(x.take(30), Invitation.lire(x))
+    }
+
+    @Test fun `une invitation sert une fois et expire`() {
+        var t = 1_000L; val oubliees = ArrayList<String>()
+        val v = Invitations({ t }) { oubliees.add(it) }
+        fun deposer() = invitation(false).let { assertTrue(v.deposer(it.id, it.sceller(cle))); it }
+        val a = deposer()
+        assertFalse(v.prise(a.id)); assertNotNull(v.prendre(a.id)); assertTrue(v.prise(a.id))
+        assertNull(v.prendre(a.id)); assertFalse("rejouee", v.deposer(a.id, a.sceller(cle)))
+        val b = deposer(); t += Invitations.DUREE
+        assertNull(v.prendre(b.id)); assertEquals(listOf(b.id), oubliees)
+        val c = deposer(); v.retirer(c.id); assertNull(v.prendre(c.id))
+        // Horloge reculee : une invitation ne doit pas vivre plus longtemps.
+        val d = deposer(); t -= 1; assertNull(v.prendre(d.id))
+        assertFalse(v.deposer("x", a.sceller(cle))); assertFalse(v.deposer(invitation(false).id, "00")); assertFalse(v.deposer(invitation(false).id, a.sceller(cle), "cle,fausse"))
+        val quatre = List(4) { deposer() }; assertNull(v.prendre(quatre[0].id)); assertNotNull(v.prendre(quatre[3].id))
+    }
+
+    @Test fun `le journal regroupe les rafales et survit a un redemarrage`() {
+        var t = 1_000_000L; val f = File(dossier.root, "j.txt")
+        val j = Journal(f) { t }
+        j.noter(Journal.Acces.PHRASE, "192.168.1.5", "abcd")
+        repeat(500) { t += 100; j.noter(Journal.Acces.INCONNU, "tor") }
+        t += Journal.REGROUPER + 1; j.noter(Journal.Acces.INCONNU, "tor")
+        val texte = Journal(f) { t }.json()
+        assertEquals(3, Regex("\"acces\"").findAll(texte).count())
+        assertTrue("\"fois\":500" in j.json()); assertTrue("\"reussi\":true,\"origine\":\"192.168.1.5\",\"telephone\":\"abcd\"" in texte)
+        assertTrue(texte.indexOf("\"fois\":1") < texte.indexOf("192.168.1.5"))
+    }
+
+    @Test fun `le journal reste borne, et une origine piegee est nettoyee`() {
+        var t = 0L; val j = Journal { t }
+        j.noter(Journal.Acces.PHRASE_REFUSEE, "10.0.0.1\"}\n<script>")
+        repeat(1000) { t += Journal.REGROUPER + 1; j.noter(Journal.Acces.RECONNU, "10.0.0.2") }
+        assertEquals(Journal.MAXIMUM, Regex("\"acces\"").findAll(j.json()).count())
+        assertTrue("phrase-refusee" in j.json()); assertFalse('<' in j.json())
+    }
+}

@@ -1,0 +1,4 @@
+# Copier en signature.properties. Ne jamais publier ce fichier ni la cle.
+fichier=../sentinelle-publication.jks
+alias=sentinelle
+motDePasse=

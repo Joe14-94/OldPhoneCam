@@ -1,0 +1,11 @@
+# Limite de charge 40-60 % du Mi 8, relancee a chaque demarrage et apres un arret imprevu.
+service batterie_sentinelle /system/bin/sh /system/etc/sentinelle/batterie.sh run
+    user root
+    group root
+    seclabel u:r:su:s0
+    setenv DOSSIER /data/misc/batterie
+    restart_period 60
+    disabled
+
+on property:sys.boot_completed=1
+    start batterie_sentinelle
