@@ -1,5 +1,19 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.24.0
+
+Les anciennes vidéos restent lisibles, sans changement. Les nouvelles ne se lisent pas avec une caméra revenue à une version précédente.
+
+### Améliorations
+
+- **Lecture immédiate :** une nouvelle vidéo démarre dès sa première seconde reçue. Avancer ne charge que la partie utile.
+- **Coupure de courant :** la vidéo en cours est écrite au fur et à mesure. Seules les dernières secondes peuvent manquer, et le lecteur le signale.
+- **Moins d'écritures :** la caméra n'écrit plus plusieurs fois le début de chaque vidéo.
+
+### Corrections
+
+- **Stockage trop lent ou plein :** la partie déjà enregistrée d'une vidéo est conservée, au lieu de perdre toute la vidéo.
+
 ## 0.23.0
 
 ### Améliorations

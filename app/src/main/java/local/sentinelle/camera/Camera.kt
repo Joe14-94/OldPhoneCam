@@ -30,25 +30,21 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
-import android.media.MediaMuxer
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
-import android.system.Os
-import android.system.OsConstants
 import android.util.Log
 import android.util.Range
 import android.view.Surface
 import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
-import java.io.FileInputStream
-import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import local.sentinelle.camera.coeur.Adaptation
 import local.sentinelle.camera.coeur.Alertes
@@ -57,11 +53,13 @@ import local.sentinelle.camera.coeur.Capteur
 import local.sentinelle.camera.coeur.Carre
 import local.sentinelle.camera.coeur.Cause
 import local.sentinelle.camera.coeur.Chaleur
+import local.sentinelle.camera.coeur.Clips
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Coin
 import local.sentinelle.camera.coeur.Detecteur
 import local.sentinelle.camera.coeur.Durees
 import local.sentinelle.camera.coeur.Face
+import local.sentinelle.camera.coeur.Fragments
 import local.sentinelle.camera.coeur.Genre
 import local.sentinelle.camera.coeur.Nuit
 import local.sentinelle.camera.coeur.Objet
@@ -81,10 +79,27 @@ import local.sentinelle.camera.coeur.Zones
 import local.sentinelle.camera.coeur.hex
 
 /** Filme en continu en memoire et ne livre un clip que lorsqu'un mouvement est confirme. */
-class Camera(private val contexte: Context, private val face: Face, private val rotation: () -> Int, private val micro: Micro, private val alertes: Alertes, private val reconnaissance: Reconnaissance, private val chaleur: Chaleur, private val livrer: (Livraison) -> Unit, private val oublier: (String) -> Unit) {
-    /** Video en clair, en memoire vive seulement. [provisoire] : le clip n'est pas fini. */
-    class Livraison(val id: String, val video: ByteArray, val mini: ByteArray?, val photo: ByteArray?, val traces: String?, val provisoire: Boolean)
+class Camera(private val contexte: Context, private val face: Face, private val rotation: () -> Int, private val micro: Micro, private val alertes: Alertes, private val reconnaissance: Reconnaissance, private val chaleur: Chaleur, private val ouvrirVideo: (String) -> Clips.Enregistrement) {
     private class Morceau(val octets: ByteArray, val tempsUs: Long, val cle: Boolean)
+
+    /** Video en cours. Rien n'est ecrit en clair ; seule la derniere seconde reste en memoire vive, sauf si la video n'est peut-etre pas a garder. */
+    private class EnCours(val format: MediaFormat?, val angle: Int) {
+        // Fil « camera ».
+        var images = ArrayList<Morceau>()
+        var nombre = 0
+        var completes = 0
+        /** Premiere image, dans l'horloge des images ; -1 avant elle. */
+        var debutUs = -1L
+        var decalage = 0L
+        var finUs = 0L
+        var sonUs = 0L
+        var mp4: Fragments? = null
+        var avecSon = false
+        // Fil « ecriture ».
+        var sortie: Clips.Enregistrement? = null
+        val retenus = ArrayList<Pair<Long, ByteArray>>()
+        @Volatile var perdue = false
+    }
 
     private val gestion = contexte.getSystemService(CameraManager::class.java)
     private val fil = HandlerThread("camera-${face.code}").apply { start() }
@@ -108,7 +123,8 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     /** Toute l'image a change d'un coup pendant ce clip : peut-etre quelqu'un qui couvre la camera. */
     private var bascule = false
     private val avant = ArrayDeque<Morceau>()
-    private var clip: ArrayList<Morceau>? = null
+    private var clip: EnCours? = null
+    private var derniereCleUs = 0L
     private var idClip = ""
     private var debutClip = 0L
     private var dernierMouvement = 0L
@@ -122,7 +138,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private var vignette: ByteArray? = null
     private var imageVignette: ByteArray? = null
     private var zoneVignette: Cadre? = null
-    /** Nombre de copies provisoires deja faites pour ce clip. */
+    /** Nombre de fois ou l'etiquette et les images de ce clip ont ete rangees avant sa fin. */
     private var copies = 0
     /** Types de vehicules vus pendant ce clip. */
     private val sortes = HashMap<Sorte, Int>()
@@ -371,12 +387,18 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private fun recevoir(m: Morceau) {
         derniereVideo = SystemClock.elapsedRealtime()
         decalageUs = decalage(m.tempsUs)
+        // Certains encodeurs ignorent l'intervalle demande entre deux images completes.
+        if (m.cle) derniereCleUs = m.tempsUs
+        else if (m.tempsUs - derniereCleUs > CLE_MAX_US) {
+            derniereCleUs = m.tempsUs
+            try { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } catch (e: Exception) { Log.w(TAG, "Image complete refusee", e) }
+        }
         val c = clip
         if (c != null) {
-            c.add(m)
+            suivre(c, m)
             val t = SystemClock.elapsedRealtime()
             val apres = durees.apres * 1000L
-            if (copies < COPIES.size && t - debutClip >= COPIES[copies]) { copies++; livrerClip(c, true) }
+            if (copies < COPIES.size && t - debutClip >= COPIES[copies]) { copies++; decrire(c) }
             // Decoupe seulement si le mouvement continue : sinon le delai « apres » va a son terme.
             val long = t - debutClip > DUREE_MAX && t - dernierMouvement < 2_000
             if (long || t - dernierMouvement > apres) {
@@ -562,83 +584,117 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         analyse = false
         // Suite d'un clip decoupe : meme cause. Sinon, l'appelant vient de la fixer.
         causes.add(derniereCause)
-        clip = ArrayList(avant)
+        val c = EnCours(format, rotation())
+        clip = c
+        avant.forEach { suivre(c, it) }
         avant.clear()
     }
 
-    private fun finirClip() {
-        val brut = clip ?: return
-        clip = null
-        val souche = idClip
-        // Apres la video entiere, ou si elle n'est pas gardee, les copies provisoires n'ont plus d'interet.
-        if (!livrerClip(brut, false)) ecriture.execute { oublier(souche) }
-        vignette = null
-        imageVignette = null
+    /** Ajoute une image. Une image complete termine le fragment precedent. */
+    private fun suivre(c: EnCours, m: Morceau) {
+        if (c.debutUs < 0) {
+            if (!m.cle || c.format == null) return
+            c.debutUs = m.tempsUs; c.decalage = decalage(m.tempsUs); c.finUs = m.tempsUs
+            c.sonUs = m.tempsUs - c.decalage
+        }
+        // Sans image complete depuis trop longtemps, le fragment part quand meme : la video doit s'ecrire au fil de l'eau.
+        if (c.images.isNotEmpty() && (m.cle || m.tempsUs - c.images[0].tempsUs > FRAGMENT_MAX_US)) fragment(c, m.tempsUs)
+        if (m.cle) c.completes++
+        // L'encodeur ne doit jamais remonter le temps.
+        if (m.tempsUs <= c.finUs && c.nombre > 0) return
+        c.images.add(m); c.nombre++; c.finUs = m.tempsUs
     }
 
-    /** Rend faux si la video n'est pas a garder. A la suite d'un echec d'ecriture, la derniere copie provisoire reste. */
-    private fun livrerClip(brut: List<Morceau>, provisoire: Boolean): Boolean {
-        val f = format
-        val id = idClip + "-" + Cause.etiquette(causes, analyse, Sorte.retenues(sortes))
+    /** Chiffre et ecrit les images recues depuis le fragment precedent. */
+    private fun fragment(c: EnCours, finUs: Long) {
+        val images = c.images
+        if (images.isEmpty() || c.perdue) return
+        c.images = ArrayList()
+        val f = c.format!!
+        val debutSon = c.debutUs - c.decalage
+        val premier = c.mp4 == null
+        val mp4 = c.mp4 ?: Fragments(Fragments.Video(taille.l, taille.h, c.angle, donnees(f, "csd-0"), donnees(f, "csd-1")),
+            micro.piste(debutSon, System.nanoTime() / 1000).also { c.avecSon = it != null }).also { c.mp4 = it }
+        // Un son arrive en retard part avec le fragment suivant.
+        val son = if (c.avecSon) micro.extraire(c.sonUs, finUs - c.decalage) else emptyList()
+        if (son.isNotEmpty()) c.sonUs = son.last().tempsUs + 1
+        val poids = images.sumOf { it.octets.size.toLong() }
+        if (enAttente.addAndGet(poids) > ATTENTE_MAX) { enAttente.addAndGet(-poids); perdre(c, "stockage trop lent", null); return }
+        val id = identifiant()
+        // Le debut est toujours ecrit : si le telephone disparait, le debut de la scene reste.
+        val garder = images[0].tempsUs - c.debutUs < DEBUT_US || aGarder()
+        ecriture.execute {
+            try {
+                if (c.perdue) return@execute
+                if (premier) c.retenus.add(0L to mp4.entete())
+                c.retenus.add((images[0].tempsUs - c.debutUs) / 1000 to mp4.fragment(images.map { Fragments.Image(it.octets, it.tempsUs - c.debutUs, it.cle) },
+                    son.map { Fragments.Image(it.octets, it.tempsUs - debutSon, true) }, finUs - c.debutUs))
+                if (garder || c.retenus.sumOf { it.second.size } > RETENUE_MAX) vider(c, id)
+            } catch (e: Throwable) { perdre(c, "ecriture impossible", e) } finally { enAttente.addAndGet(-poids) }
+        }
+    }
+
+    private fun donnees(f: MediaFormat, nom: String) = f.getByteBuffer(nom)!!.duplicate().let { b -> ByteArray(b.remaining()).also { b.get(it) } }
+
+    /** Sur le fil « ecriture » : ecrit ce qui etait garde en memoire. */
+    private fun vider(c: EnCours, id: String) {
+        val s = c.sortie ?: ouvrirVideo(id).also { c.sortie = it }
+        for ((t, o) in c.retenus) { s.ajouter(o, t); o.fill(0) }
+        c.retenus.clear()
+    }
+
+    /** La suite de cette video ne sera pas ecrite ; ce qui l'est deja reste lisible. */
+    private fun perdre(c: EnCours, raison: String, e: Throwable?) {
+        if (c.perdue) return
+        c.perdue = true
+        Log.e(TAG, "Clip incomplet : $raison", e)
+        alertes.ajouter(Alertes.STOCKAGE)
+    }
+
+    private fun identifiant() = idClip + "-" + Cause.etiquette(causes, analyse, Sorte.retenues(sortes))
+    private fun aGarder() = bascule || Cause.aGarder(causes, analyse, tri)
+
+    /** Images et positions connues a cet instant. A calculer sur le fil « camera », a chiffrer sur l'autre. */
+    private fun annexes(c: EnCours): () -> Clips.Annexes {
         val apercu = vignette
         val entiere = imageVignette
         val zone = zoneVignette
-        val vues = traces
-        // La premiere copie est toujours faite : si le telephone disparait, le debut de la scene reste.
-        if (provisoire && copies > 1 && !bascule && !Cause.aGarder(causes, analyse, tri)) return false
-        if (!provisoire && !bascule && !Cause.aGarder(causes, analyse, tri)) { Log.i(TAG, "Clip ${face.code} non garde : ni personne ni vehicule"); return false }
-        val debut = brut.indexOfFirst { it.cle }
-        if (f == null || debut < 0 || brut.size - debut < 2) return false
-        val angle = rotation()
-        // Copie : le clip continue de grandir pendant l'ecriture d'une copie provisoire.
-        val images = brut.subList(debut, brut.size).toList()
-        val son = micro.extraire(images[0].tempsUs - decalageUs, images.last().tempsUs - decalageUs)
-        val decalage = decalageUs
-        val debutUs = images[0].tempsUs - decalage
-        val positions = vues.json(debutUs, images.last().tempsUs - decalage, System.currentTimeMillis() - (System.nanoTime() / 1000 - debutUs) / 1000, repere, angle)
-        if (!provisoire) Log.i(TAG, "Clip ${face.code} : image ${(images.last().tempsUs - images[0].tempsUs) / 1000} ms, " +
-            if (son == null) "sans son" else "son ${(son.morceaux.last().tempsUs - son.morceaux[0].tempsUs) / 1000} ms, decale de ${(son.morceaux[0].tempsUs + decalage - images[0].tempsUs) / 1000} ms")
-        ecriture.execute {
-            try {
-                val mini = try { apercu?.let(::reduire) } catch (e: Exception) { Log.w(TAG, "Clip sans miniature", e); null }
-                val photo = try { entiere?.let { miniature(it, null, zone) } } catch (e: Exception) { Log.w(TAG, "Clip sans photo", e); null }
-                livrer(Livraison(id, mp4(f, images, angle, son, decalage), mini, photo, positions, provisoire))
-            }
-            catch (e: Throwable) { Log.e(TAG, if (provisoire) "Copie provisoire impossible" else "Clip perdu", e); if (!provisoire) alertes.ajouter(Alertes.STOCKAGE) }
+        val debutUs = c.debutUs - c.decalage
+        val positions = traces.json(debutUs, c.finUs - c.decalage, System.currentTimeMillis() - (System.nanoTime() / 1000 - debutUs) / 1000, repere, c.angle)
+        return {
+            val mini = try { apercu?.let(::reduire) } catch (e: Exception) { Log.w(TAG, "Clip sans miniature", e); null }
+            val photo = try { entiere?.let { miniature(it, null, zone) } } catch (e: Exception) { Log.w(TAG, "Clip sans photo", e); null }
+            Clips.Annexes(mini, photo, positions)
         }
-        return true
     }
 
-    /** Assemble le MP4 en memoire vive : aucune video en clair n'est ecrite sur le stockage. */
-    private fun mp4(f: MediaFormat, m: List<Morceau>, angle: Int, son: Micro.Extrait?, decalage: Long): ByteArray {
-        val fd = Os.memfd_create("clip", 0)
-        try {
-            val mux = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    private fun decrire(c: EnCours) {
+        if (c.debutUs < 0 || copies > 1 && !aGarder()) return
+        val id = identifiant()
+        val a = annexes(c)
+        ecriture.execute { try { c.sortie?.decrire(id, a()) } catch (e: Throwable) { Log.w(TAG, "Images du clip non rangees", e) } }
+    }
+
+    private fun finirClip() {
+        val c = clip ?: return
+        clip = null
+        // La derniere image dure autant que les autres.
+        fragment(c, c.finUs + 1_000_000 / 15)
+        val id = identifiant()
+        val garder = aGarder() && c.nombre > 1
+        if (!garder) Log.i(TAG, "Clip ${face.code} non garde : ni personne ni vehicule")
+        val a = if (garder) annexes(c) else null
+        val dureeMs = (c.finUs - c.debutUs) / 1000 + 1000 / 15
+        ecriture.execute {
             try {
-                mux.setOrientationHint(angle)
-                val piste = mux.addTrack(f)
-                val pisteSon = son?.let { mux.addTrack(it.format) }
-                mux.start()
-                var s = 0
-                val infoSon = MediaCodec.BufferInfo()
-                val info = MediaCodec.BufferInfo()
-                for (x in m) {
-                    while (son != null && s < son.morceaux.size && son.morceaux[s].tempsUs + decalage <= x.tempsUs) {
-                        val b = son.morceaux[s++]
-                        infoSon.set(0, b.octets.size, b.tempsUs + decalage - m[0].tempsUs, MediaCodec.BUFFER_FLAG_KEY_FRAME)
-                        mux.writeSampleData(pisteSon!!, ByteBuffer.wrap(b.octets), infoSon)
-                    }
-                    info.set(0, x.octets.size, x.tempsUs - m[0].tempsUs, if (x.cle) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-                    mux.writeSampleData(piste, ByteBuffer.wrap(x.octets), info)
-                }
-                mux.stop()
-            } finally { mux.release() }
-            // Taille exacte : evite les copies intermediaires d'une video de plusieurs dizaines de Mo.
-            val octets = ByteArray(Os.lseek(fd, 0, OsConstants.SEEK_END).toInt())
-            Os.lseek(fd, 0, OsConstants.SEEK_SET)
-            DataInputStream(FileInputStream(fd)).readFully(octets)
-            return octets
-        } finally { Os.close(fd) }
+                if (a == null) { c.sortie?.abandonner(); return@execute }
+                try { if (!c.perdue) vider(c, id) } catch (e: Throwable) { perdre(c, "ecriture impossible", e) }
+                c.sortie?.finir(id, dureeMs, a(), !c.perdue)
+                Log.i(TAG, "Clip chiffre enregistre : $dureeMs ms, ${if (c.avecSon) "avec" else "sans"} son, ${c.completes} images completes sur ${c.nombre}")
+            } catch (e: Throwable) { perdre(c, "fin impossible", e) } finally { c.retenus.clear() }
+        }
+        vignette = null
+        imageVignette = null
     }
 
     private fun fermer(raison: String) {
@@ -709,8 +765,17 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             else -> "erreur $code"
         }
 
-        /** Commun aux deux cameras : un seul clip est assemble a la fois, pour limiter la memoire. */
+        /** Commun a toutes les cameras : les fragments sont chiffres et ecrits un par un. */
         private val ecriture = Executors.newSingleThreadExecutor()
+        /** Octets d'images qui attendent d'etre ecrits. Au-dela, le stockage ne suit plus : mieux vaut une video courte qu'un arret par manque de memoire. */
+        private val enAttente = AtomicLong()
+        private const val ATTENTE_MAX = 48_000_000L
+        /** Octets gardes en memoire tant qu'une video n'est peut-etre pas a garder. */
+        private const val RETENUE_MAX = 12_000_000
+        /** Debut de video ecrit sans attendre de savoir si elle est a garder. */
+        private const val DEBUT_US = 4_000_000L
+        private const val CLE_MAX_US = 1_100_000L
+        private const val FRAGMENT_MAX_US = 3_000_000L
         private const val OUVERTURE = "ouverture"
         private const val L_VUE = 640
         private const val H_VUE = 480
@@ -721,7 +786,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         /** Plus grand cote, en pixels, des miniatures de la liste. */
         private const val COTE_LISTE = 240f
         private const val DUREE_MAX = 60_000L
-        /** Instants, depuis le debut du clip, ou une copie provisoire est ecrite. Chacune contient tout le clip. */
+        /** Instants, depuis le debut du clip, ou son etiquette, sa photo et ses positions sont rangees. */
         private val COPIES = longArrayOf(4_000, 10_000, 20_000, 30_000, 45_000)
 
         /** Le telephone s'eteint : range les videos en cours, sans attendre plus de [delaiMs]. */

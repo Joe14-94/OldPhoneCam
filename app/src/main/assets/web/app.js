@@ -618,7 +618,7 @@ const nomFichier = id => `sentinelle-${id}.mp4`;
 
 /** Déchiffre une vidéo et l'enregistre. Rend le message à afficher. */
 async function copier(id) {
-    const nom = nomFichier(id), clair = new Uint8Array(await obtenir(id));
+    const nom = nomFichier(id), recu = await obtenir(id), clair = new Uint8Array(recu), reserve = recu.incomplete ? ` ${INTERROMPU}` : '';
     const pont = window.Telechargement;
     if (pont) {
       if (!pont.commencer(nom)) throw new Error('stockage refusé');
@@ -629,12 +629,12 @@ async function copier(id) {
         if (!pont.ajouter(btoa(s))) throw new Error('écriture interrompue');
       }
       if (!pont.terminer()) throw new Error('écriture interrompue');
-      return `Vidéo enregistrée dans Téléchargements/OldPhoneCam : ${nom}`;
+      return `Vidéo enregistrée dans Téléchargements/OldPhoneCam : ${nom}${reserve}`;
     }
     const a = document.createElement('a'), u = URL.createObjectURL(new Blob([clair], { type: 'video/mp4' }));
     a.href = u; a.download = nom; a.click();
     setTimeout(() => URL.revokeObjectURL(u), 60000);
-    return 'Téléchargement lancé.';
+    return 'Téléchargement lancé.' + reserve;
 }
 
 /** Vidéos commencées entre deux dates « AAAA-MM-JJTHH:MM », minutes comprises, à l'heure de la caméra. */
@@ -854,6 +854,11 @@ function oublierMinis(restants) {
 
 async function dechiffrer(id, tampon) {
   const o = new Uint8Array(tampon);
+  if (Video2.magie(o) === 'VSC2') {
+    const { morceaux, entiere } = await Video2.relire(id, o, cle);
+    if (morceaux.length < 2) throw new Error('vidéo vide');
+    return Object.assign(Video2.classique(morceaux), { incomplete: !entiere });
+  }
   if (new TextDecoder().decode(o.slice(0, 4)) !== 'VSC1') throw new Error('format inconnu');
   const n = o[4] << 8 | o[5];
   const secret = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, cle, o.slice(6, 6 + n));
@@ -988,6 +993,130 @@ else $('pleinEcran').hidden = true;
 $('pleinEcran').addEventListener('click', () => $('cadreVideo').requestFullscreen().catch(() => { $('avisReperes').textContent = 'Plein écran impossible.'; }));
 $('sortirPlein').addEventListener('click', () => document.exitFullscreen());
 
+const INTERROMPU = 'La fin manque : l\'enregistrement a été interrompu.';
+
+/** Lit les octets d'une vidéo à partir de [debut], par quantités demandées. Une liaison figée est coupée. */
+async function suivreOctets(id, debut, arret, avance) {
+  let garde = setTimeout(() => arret.abort(), 60000), reste = new Uint8Array(0);
+  const r = await appel('/api/clip/' + id, undefined, debut ? { Range: `bytes=${debut}-` } : {}, { signal: arret.signal }).catch(e => { clearTimeout(garde); throw e; });
+  if (!r.ok || debut && r.status !== 206) { clearTimeout(garde); arret.abort(); throw Object.assign(new Error('clip indisponible'), { definitif: true }); }
+  const total = r.status === 206 ? +r.headers.get('Content-Range').split('/')[1] : +r.headers.get('Content-Length'), l = r.body.getReader();
+  return {
+    total,
+    fermer: () => { clearTimeout(garde); arret.abort(); },
+    /** Rend null si le fichier s'arrête avant. */
+    async lire(n) {
+      const l2 = [reste]; let t = reste.length;
+      while (t < n) {
+        clearTimeout(garde); garde = setTimeout(() => arret.abort(), 30000);
+        const { done, value } = await l.read();
+        clearTimeout(garde);
+        if (done) return null;
+        l2.push(value); t += value.length; avance(value.length, total);
+      }
+      const o = l2.length > 1 ? Video2.joindre(l2) : reste;
+      reste = o.subarray(n);
+      return o.subarray(0, n);
+    },
+  };
+}
+
+/**
+ * Lit une vidéo pendant qu'elle arrive. Avancer dans la vidéo ne reçoit que la partie utile.
+ * Rend faux si cette vidéo, ou ce navigateur, demande de tout recevoir d'abord. [pret] est appelé à la première image.
+ */
+async function lireAuFil(id, avance, pret) {
+  const Source = window.MediaSource;
+  if (!Source) return false;
+  const actif = () => idLu === id && ouvert, v = $('lecteur'), places = [], charges = new Set();
+  let recus = 0, d = null, index = null, source = null, tampon = null, rang = 0, cible = null, arret = null, echecs = 0, entiere = false, file = Promise.resolve();
+  const compter = (n, t) => { recus += n; if (!charges.has(1)) avance(recus, t); };
+  const bout = appel('/api/clip/' + id, undefined, { Range: 'bytes=-16384' }).then(async r => r.ok ? new Uint8Array(await r.arrayBuffer()) : null).catch(() => null);
+  /** Le lecteur n'accepte qu'une opération à la fois. */
+  const ensuite = f => file = file.then(f);
+  const donner = o => ensuite(() => new Promise((ok, refus) => {
+    if (!actif()) return ok();
+    const ko = e => refus(Object.assign(e, { definitif: true }));
+    tampon.addEventListener('updateend', ok, { once: true }); tampon.addEventListener('error', () => ko(new Error('ce téléphone ne peut pas lire cette vidéo')), { once: true });
+    try { tampon.appendBuffer(o); } catch (e) { ko(e); }
+  }));
+  const deplacer = () => {
+    if (!index || !rang || !actif()) return;
+    let k = 1; while (k + 1 < index.places.length && index.instants[k + 1] <= v.currentTime * 1000) k++;
+    if (!charges.has(k) && k !== rang) { cible = k; if (arret) arret.abort(); }
+  };
+  v.addEventListener('seeking', deplacer);
+  try {
+    while (actif()) {
+      if (cible !== null) { rang = cible; cible = null; }
+      if (index) {
+        while (rang < index.places.length && charges.has(rang)) rang++;
+        if (rang >= index.places.length) rang = index.places.findIndex((_, i) => !charges.has(i));
+        if (rang < 0) break;
+      }
+      arret = new AbortController();
+      const avant = recus;
+      let f = null;
+      try {
+        let ou = d ? places[rang] : 0;
+        f = await suivreOctets(id, ou, arret, compter);
+        if (!d) {
+          const t = await f.lire(6);
+          if (!t) throw Object.assign(new Error('vidéo vide'), { definitif: true });
+          if (Video2.magie(t) !== 'VSC2') return false;
+          const c = await f.lire(t[4] << 8 | t[5]);
+          if (!c) throw new Error('liaison coupée');
+          d = await Video2.ouvrir(id, Video2.joindre([t, c]), cle).catch(() => { throw Object.assign(new Error('clip altéré'), { definitif: true }); });
+          ou = places[0] = 6 + c.length;
+          bout.then(b => b && Video2.lireFin(d, b)).then(j => {
+            if (!j) return;
+            j.places.forEach((p, i) => { places[i] = p; }); index = j; entiere = true;
+            ensuite(() => { try { if (source && source.readyState === 'open') source.duration = j.duree / 1000; } catch { /* déjà plus longue */ } }).catch(() => {});
+          }).catch(() => {});
+        }
+        while (actif() && cible === null && !charges.has(rang)) {
+          if (ou + 4 > f.total) { index = index || { places: places.slice(0, rang), instants: [], duree: 0 }; break; }
+          const t = await f.lire(4), n = t && (t[0] * 2 ** 24 + (t[1] << 16 | t[2] << 8 | t[3]));
+          // Morceau incomplet : la vidéo s'arrête là. Sinon, c'est la liaison qui a coupé.
+          if (t && ou + 4 + n > f.total) { index = index || { places: places.slice(0, rang), instants: [], duree: 0 }; break; }
+          const o = t && await f.lire(n);
+          if (!o) throw new Error('liaison coupée');
+          const dernier = ou + 4 + n + 4 === f.total;
+          const clair = await (dernier ? d.fin(rang, o) : d.morceau(rang, o)).catch(() => { throw Object.assign(new Error('clip altéré'), { definitif: true }); });
+          if (dernier) { entiere = true; index = index || clair; break; }
+          if (!rang) {
+            const genre = Video2.type(clair);
+            if (!Source.isTypeSupported(genre)) return false;
+            source = new Source(); urlClip = URL.createObjectURL(source);
+            const ouverte = new Promise(ok => source.addEventListener('sourceopen', ok, { once: true }));
+            v.src = urlClip; await ouverte;
+            tampon = source.addSourceBuffer(genre);
+            if (index) source.duration = index.duree / 1000;
+          }
+          await donner(clair);
+          charges.add(rang); if (charges.size === 2) pret();
+          ou += 4 + n; places[++rang] = ou; echecs = 0;
+        }
+      } catch (e) {
+        if (!actif()) return true;
+        if (cible !== null) continue;
+        // Trop de vidéo d'avance pour ce téléphone : elle sera reçue entière, puis lue.
+        if (e.name === 'QuotaExceededError') return false;
+        if (e.definitif || v.error) throw e;
+        echecs = recus > avant ? 1 : echecs + 1;
+        if (echecs > 3) throw new Error('la liaison avec la caméra est trop instable. Réessayez.');
+        if (!charges.has(1)) avance(recus, 0, true);
+        await pause(1500);
+      } finally { if (f) f.fermer(); else arret.abort(); }
+    }
+    if (!actif()) return true;
+    if (!charges.has(1)) throw new Error('vidéo vide');
+    await ensuite(() => { if (source.readyState === 'open') source.endOfStream(); });
+    if (!entiere) $('avisReperes').textContent = INTERROMPU;
+    return true;
+  } finally { v.removeEventListener('seeking', deplacer); }
+}
+
 /** Le lecteur s'ouvre tout de suite sur la miniature : le chargement peut durer, surtout à distance. */
 async function lire(id, bouton) {
   bouton.disabled = true;
@@ -1002,19 +1131,25 @@ async function lire(id, bouton) {
   $('visionneuse').scrollIntoView({ block: 'start' });
   try {
     const mo = o => (o / 1e6).toFixed(1).replace('.', ',');
-    const clair = await obtenir(id, (n, t, coupee) => {
+    const avance = (n, t, coupee) => {
       if (idLu !== id) return false;
       $('texteAttente').textContent = coupee ? `Liaison coupée, reprise… ${mo(n)} Mo déjà reçus` : `Chargement : ${mo(n)} sur ${mo(t)} Mo`;
       if (t) $('avanceVideo').value = n / t * 100;
-    });
+    };
+    const pret = () => {
+      $('attenteVideo').hidden = true; $('lecteur').controls = true; bouton.disabled = false;
+      chargerTraces(id);
+      // Après une longue attente, Android peut refuser le départ automatique.
+      $('lecteur').play().catch(() => { if (idLu === id && $('lecteur').paused) $('demarrer').hidden = false; });
+    };
+    if (await lireAuFil(id, avance, pret) || idLu !== id) return;
+    const clair = await obtenir(id, avance);
     // Une autre vidéo a été demandée entre-temps.
     if (idLu !== id) return;
     urlClip = URL.createObjectURL(new Blob([clair], { type: 'video/mp4' }));
-    $('attenteVideo').hidden = true; $('lecteur').controls = true;
     $('lecteur').src = urlClip;
-    chargerTraces(id);
-    // Après une longue attente, Android peut refuser le départ automatique.
-    $('lecteur').play().catch(() => { if (idLu === id && $('lecteur').paused) $('demarrer').hidden = false; });
+    pret();
+    if (clair.incomplete) $('avisReperes').textContent = INTERROMPU;
   } catch (e) { if (idLu === id) { fermerLecteur(); $('avis').textContent = 'Lecture impossible : ' + (e.message || 'clip altéré'); } }
   finally { bouton.disabled = false; }
 }

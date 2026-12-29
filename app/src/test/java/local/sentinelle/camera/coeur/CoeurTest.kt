@@ -39,6 +39,31 @@ private fun dechiffrer(c: Coffre, phrase: String, id: String, clip: ByteArray): 
     return aes(rsa.doFinal(cle), iv, "VSC1$id", reste)
 }
 
+/** Relit une video VSC2 comme le fait la page : ses morceaux, et son index si elle est complete. */
+fun flux(c: Coffre, id: String, o: ByteArray, exigerFin: Boolean = false): Pair<List<ByteArray>, String?> {
+    val b = ByteBuffer.wrap(o).apply { position(4) }
+    val cle = rsa(c, PHRASE, ByteArray(b.short.toInt()).also { b.get(it) })
+    val souche = Clips.souche(id); val r = ArrayList<ByteArray>()
+    while (b.remaining() >= 4) {
+        val m = ByteArray(b.int).also { b.get(it) }
+        val dernier = b.remaining() == 4 && b.getInt(b.position()) == m.size
+        val clair = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(cle, "AES"), GCMParameterSpec(128, ByteBuffer.allocate(12).putInt(8, r.size).array()))
+            updateAAD((if (dernier) "VSC2$id/fin/${r.size}" else "VSC2$souche/${r.size}").toByteArray()); doFinal(m)
+        }
+        if (dernier) return r to String(clair)
+        r.add(clair)
+    }
+    if (exigerFin) throw AEADBadTagException("fin absente")
+    return r to null
+}
+
+private fun rsa(c: Coffre, phrase: String, chiffre: ByteArray): ByteArray {
+    val d = Coffre.deriver(phrase, c.sel, c.iterations); val p = c.clePriveeChiffree
+    val privee = Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.DECRYPT_MODE, SecretKeySpec(d.copyOf(32), "AES"), GCMParameterSpec(128, p.copyOf(12))); doFinal(p, 12, p.size - 12) }
+    return Cipher.getInstance("RSA/ECB/OAEPPadding").run { init(Cipher.DECRYPT_MODE, KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(privee)), Coffre.OAEP); doFinal(chiffre) }
+}
+
 class CoffreTest {
     private val c = Coffre.creer(PHRASE, 1000)
     private val video = Random(1).nextBytes(200_000)
@@ -484,34 +509,60 @@ class VideoInterrompueTest {
     private val b = ByteArray(10)
     private fun noms() = dossier.root.list()!!.sorted()
 
-    @Test fun `une video coupee par une extinction revient au demarrage avec ses annexes`() {
-        val c = Clips(dossier.root)
-        c.garderProvisoire("$s-m", b, mini = b, photo = b)
-        assertTrue(c.liste().isEmpty())
-        c.garderProvisoire("$s-p", ByteArray(20), mini = b, traces = b, photo = b)
+    private val coffre = Coffre.creer(PHRASE, 1000)
+    private val annexes = Clips.Annexes(b, b, "[]")
+    private fun Clips.Enregistrement.remplir(n: Int) = apply { for (i in 0 until n) ajouter(ByteArray(1000 + i) { i.toByte() }, maxOf(0, i - 1) * 1000L) }
+
+    @Test fun `une video ecrite au fil de l'eau n'apparait qu'une fois finie`() {
+        val c = Clips(dossier.root); val e = c.Enregistrement("$s-m", coffre).remplir(3)
+        assertTrue(c.liste().isEmpty()); e.decrire("$s-p", annexes); assertTrue(c.liste().isEmpty())
         assertEquals(listOf("$s-p.mini", "$s-p.part", "$s-p.photo", "$s-p.traces"), noms())
+        e.finir("$s-pv", 2000, Clips.Annexes(b, null, null))
+        assertEquals(listOf("$s-pv.mini", "$s-pv.vsc"), noms())
+        val (m, index) = flux(coffre, "$s-pv", c.fichier("$s-pv")!!.readBytes())
+        assertEquals(listOf(1000, 1001, 1002), m.map { it.size }); assertTrue(index!!.startsWith("""{"duree":2000,"""))
+    }
+
+    @Test fun `une video coupee par une extinction revient sans son morceau incomplet`() {
+        val c = Clips(dossier.root); c.Enregistrement("$s-m", coffre).remplir(4).apply { decrire("$s-p", annexes); fermer() }
+        val f = java.io.File(dossier.root, "$s-p.part")
+        java.io.RandomAccessFile(f, "rw").use { it.setLength(f.length() - 7) }
         val l = Clips(dossier.root).liste().single()
-        assertEquals("$s-p", l.id); assertEquals(20L, l.octets)
-        assertTrue(l.mini && l.traces && l.photo)
+        assertEquals("$s-p", l.id); assertTrue(l.mini && l.traces && l.photo)
+        val (m, index) = flux(coffre, "$s-p", c.fichier("$s-p")!!.readBytes())
+        assertEquals(3, m.size); assertNull(index)
     }
 
-    @Test fun `la video entiere remplace la copie provisoire`() {
-        val c = Clips(dossier.root)
-        c.garderProvisoire("$s-p", b, mini = b); c.ajouter("$s-p", ByteArray(30), mini = b)
-        assertEquals(listOf("$s-p.mini", "$s-p.vsc"), noms())
-        val autre = "20270203-050506-ab13-arriere"
-        c.garderProvisoire("$autre-m", b, mini = b); c.ajouter("$autre-v", b)
-        assertEquals(listOf("$s-p.mini", "$s-p.vsc", "$autre-v.vsc"), noms())
+    @Test fun `une copie de l'ancien format revient aussi`() {
+        java.io.File(dossier.root, "$s-m.part").writeBytes(coffre.chiffrerClip("$s-m", ByteArray(50)))
+        assertEquals("$s-m", Clips(dossier.root).liste().single().id)
     }
 
-    @Test fun `une copie provisoire inutile ou en double disparait`() {
+    @Test fun `une video abandonnee, vide ou en double disparait`() {
         val c = Clips(dossier.root)
-        c.garderProvisoire("$s-m", b, mini = b); c.oublierProvisoire(s)
-        assertTrue(noms().isEmpty())
-        // Coupure entre l'ecriture de la video entiere et l'effacement de la copie.
-        c.ajouter("$s-p", b); java.io.File(dossier.root, "$s-m.part").writeBytes(b); java.io.File(dossier.root, "faux.part").writeBytes(b)
+        c.Enregistrement("$s-m", coffre).remplir(3).apply { decrire("$s-m", annexes); abandonner() }; assertTrue(noms().isEmpty())
+        c.Enregistrement("$s-m", coffre).remplir(1).fermer()
+        assertTrue(Clips(dossier.root).liste().isEmpty()); assertTrue(noms().isEmpty())
+        c.ajouter("$s-p", b); c.Enregistrement("$s-m", coffre).remplir(3).fermer(); java.io.File(dossier.root, "faux.part").writeBytes(b)
         assertEquals(listOf("$s-p"), Clips(dossier.root).liste().map { it.id })
         assertEquals(listOf("$s-p.vsc"), noms())
+    }
+
+    @Test fun `une ecriture ratee laisse une video lisible mais incomplete`() {
+        val c = Clips(dossier.root); c.Enregistrement("$s-m", coffre).remplir(3).finir("$s-m", 2000, annexes, entier = false)
+        val (m, index) = flux(coffre, "$s-m", c.fichier("$s-m")!!.readBytes()); assertEquals(3, m.size); assertNull(index)
+    }
+
+    @Test fun `un morceau retire, deplace, modifie ou d'une autre video est refuse`() {
+        val x = coffre.Flux(s); val y = coffre.Flux(s)
+        val m = (0..3).map { x.morceau(ByteArray(100) { i -> i.toByte() }, it * 1000L) }; val fin = x.fin("$s-m", 4000)
+        fun colle(vararg l: ByteArray) = x.entete + l.fold(ByteArray(0)) { a, b -> a + b }
+        assertEquals(4, flux(coffre, "$s-m", colle(m[0], m[1], m[2], m[3], fin)).first.size)
+        fun refuse(o: ByteArray, id: String = "$s-m") = assertThrows(AEADBadTagException::class.java) { flux(coffre, id, o, exigerFin = true) }
+        refuse(colle(m[0], m[2], m[3], fin)); refuse(colle(m[0], m[2], m[1], m[3], fin)); refuse(colle(m[0], m[1], m[2], fin)); refuse(colle(m[0], m[1], m[2], m[3]))
+        refuse(colle(m[0], m[1], m[2].clone().also { it[40] = (it[40] + 1).toByte() }, m[3], fin))
+        refuse(y.entete + m[0] + m[1] + m[2] + m[3] + fin)
+        refuse(colle(m[0], m[1], m[2], m[3], fin), "$s-p"); refuse(colle(m[0], m[1], m[2], m[3], fin), "20270203-040506-ab13-arriere-m")
     }
 
     @Test fun `la photo part avec la video`() {
@@ -780,6 +831,8 @@ class ServeurTest {
         fun corps(plage: String) = brut(p, "GET /api/clip/$ID HTTP/1.1\r\nCookie: $cookie\r\n$plage\r\n").let { it.substringBefore("\r\n\r\n") to it.substringAfter("\r\n\r\n") }
         val (_, entier) = corps(""); val (tete, fin) = corps("Range: bytes=1000-\r\n")
         assertTrue(tete, tete.startsWith("HTTP/1.1 206") && "Content-Range: bytes 1000-" in tete); assertEquals(entier.drop(1000), fin)
+        val (t2, bout) = corps("Range: bytes=-500\r\n"); assertTrue(t2, t2.startsWith("HTTP/1.1 206")); assertEquals(entier.takeLast(500), bout)
+        assertEquals(entier, corps("Range: bytes=-9999999\r\n").second)
         for (x in listOf("bytes=0-", "bytes=999999999-", "bytes=5-9", "x")) assertTrue(x, corps("Range: $x\r\n").first.startsWith("HTTP/1.1 200"))
         assertTrue(get(p, "/api/clip/../reglages", cookie).startsWith("HTTP/1.1 404"))
         assertTrue(get(p, "/api/alertes/x/0", cookie).startsWith("HTTP/1.1 401"))

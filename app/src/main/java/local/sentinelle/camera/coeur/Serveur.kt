@@ -231,6 +231,7 @@ class Serveur(
         when (r.chemin) {
             "/" -> return fichierWeb(r, "index.html", "text/html; charset=utf-8")
             "/app.js" -> return fichierWeb(r, "app.js", "text/javascript; charset=utf-8")
+            "/video.js" -> return fichierWeb(r, "video.js", "text/javascript; charset=utf-8")
             "/style.css" -> return fichierWeb(r, "style.css", "text/css; charset=utf-8")
             "/api/parametres" -> return json("""{"sel":"${coffre.sel.hex()}","iterations":${coffre.iterations}}""")
             // Sans session : il faut pouvoir installer l'application avant de se connecter. Elle ne contient aucun secret.
@@ -379,10 +380,11 @@ class Serveur(
         }
     }
 
-    /** Reprise d'un envoi interrompu : seule la forme « bytes=N- » est comprise, toute autre rend le fichier entier. */
+    /** Reprise d'un envoi (« bytes=N- ») ou fin du fichier (« bytes=-N ») ; toute autre demande rend le fichier entier. */
     private fun suite(f: File, demande: String?): Reponse {
-        val n = Regex("bytes=(\\d{1,12})-").matchEntire(demande ?: "")?.groupValues?.get(1)?.toLong() ?: 0
         val total = f.length()
+        val (a, b) = Regex("bytes=(\\d{0,12})-(\\d{0,12})").matchEntire(demande ?: "")?.destructured?.let { (a, b) -> a to b } ?: ("" to "")
+        val n = if (a.isNotEmpty() && b.isEmpty()) a.toLong() else if (a.isEmpty() && b.isNotEmpty()) maxOf(0, total - b.toLong()) else 0
         return if (n !in 1 until total) Reponse(200, BINAIRE, fichier = f)
         else Reponse(206, BINAIRE, fichier = f, entetes = listOf("Content-Range: bytes $n-${total - 1}/$total"), debut = n)
     }

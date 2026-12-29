@@ -129,15 +129,7 @@ class Veille : Service(), Appareil {
         wifi = getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "sentinelle:wifi").apply { acquire() }
         cameras = Face.entries.associateWith { face ->
-            Camera(this, face, { angle(face) }, micro, alertes, reconnaissance, chaleur, { l ->
-                val video = coffre.chiffrerClip(l.id, l.video)
-                l.video.fill(0)
-                val mini = l.mini?.let { coffre.chiffrerMini(l.id, it) }
-                val photo = l.photo?.let { coffre.chiffrerPhoto(l.id, it) }
-                val traces = l.traces?.let { coffre.chiffrerTraces(l.id, it) }
-                if (l.provisoire) clips.garderProvisoire(l.id, video, mini, traces, photo)
-                else { clips.ajouter(l.id, video, mini, traces, photo); Log.i(TAG, "Clip chiffre enregistre") }
-            }, { clips.oublierProvisoire(it) }).also { it.zones = reglages.zones(face); it.voile = reglages.voile(face); it.durees = reglages.durees; it.coin = reglages.coin; it.tri = reglages.tri; it.vision = reglages.vision }
+            Camera(this, face, { angle(face) }, micro, alertes, reconnaissance, chaleur) { id -> clips.Enregistrement(id, coffre) }.also { it.zones = reglages.zones(face); it.voile = reglages.voile(face); it.durees = reglages.durees; it.coin = reglages.coin; it.tri = reglages.tri; it.vision = reglages.vision }
         }
         Log.i(TAG, "Capteurs disponibles : ${disponibles.joinToString { it.code }}")
         appliquer()

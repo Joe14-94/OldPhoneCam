@@ -2,6 +2,8 @@ package local.sentinelle.camera.coeur
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
 
 /** Mouvements a enregistrer. */
 enum class Tri(val code: String) {
@@ -69,7 +71,9 @@ class Clips(
         val entieres = dossier.list().orEmpty().filter { it.endsWith(".vsc") }.mapTo(HashSet()) { souche(it.removeSuffix(".vsc")) }
         dossier.listFiles { f -> f.extension == PROVISOIRE }?.sortedByDescending { it.lastModified() }?.forEach { f ->
             val id = f.nameWithoutExtension
-            if (!ID.matches(id) || !entieres.add(souche(id)) || !f.renameTo(File(dossier, "$id.vsc"))) f.delete()
+            val utile = try { Coffre.utile(f) } catch (_: Exception) { 0L }
+            if (utile != null && utile > 0 && utile < f.length()) try { RandomAccessFile(f, "rw").use { it.setLength(utile) } } catch (_: Exception) {}
+            if (utile == 0L || !ID.matches(id) || !entieres.add(souche(id)) || !f.renameTo(File(dossier, "$id.vsc"))) f.delete()
         }
         // Miniature ou positions sans video : coupure pendant un enregistrement ou un effacement.
         dossier.listFiles { f -> f.extension in ANNEXES && !File(dossier, f.nameWithoutExtension + ".vsc").isFile }?.forEach { it.delete() }
@@ -95,26 +99,85 @@ class Clips(
             if (!liberer(chiffre.size + MARGE)) throw e
             ecrire(id, "vsc", chiffre, mini, traces, photo)
         }
-        oublierProvisoire(souche(id), sauf = id)
         change()
         purger()
     }
 
-    /** Copie d'une video encore en cours. Elle n'apparait dans la liste que si le telephone s'eteint avant la fin. */
-    @Synchronized
-    fun garderProvisoire(id: String, chiffre: ByteArray, mini: ByteArray? = null, traces: ByteArray? = null, photo: ByteArray? = null) {
-        ecrire(id, PROVISOIRE, chiffre, mini, traces, photo)
-        // L'etiquette a pu changer depuis la copie precedente.
-        provisoires(souche(id)).filter { it != id }.forEach { annexe(it, PROVISOIRE).delete(); sansAnnexes(it) }
+    /** Photo, miniature et positions d'une video, en clair. */
+    class Annexes(val mini: ByteArray?, val photo: ByteArray?, val traces: String?)
+
+    /**
+     * Video ecrite au fil de l'eau. Elle n'apparait dans la liste qu'une fois finie, ou au demarrage suivant si le telephone s'est eteint.
+     * A utiliser depuis un seul fil. [id] peut changer d'etiquette, pas de souche.
+     */
+    inner class Enregistrement(private var id: String, private val coffre: Coffre) {
+        private val flux = coffre.Flux(souche(id))
+        private var sortie: RandomAccessFile
+        private var taille = 0L
+        private var synchro = System.nanoTime()
+
+        init {
+            require(ID.matches(id))
+            annexe(id, PROVISOIRE).delete()
+            sortie = RandomAccessFile(annexe(id, PROVISOIRE), "rw")
+            try { ecrire(flux.entete) } catch (e: Exception) { abandonner(); throw e }
+        }
+
+        private fun ecrire(o: ByteArray) {
+            try { sortie.write(o) } catch (e: IOException) {
+                // Stockage plein : la nouvelle video prend la place des moins utiles, et ce morceau est reecrit entier.
+                if (!synchronized(this@Clips) { liberer(o.size + MARGE) }) throw e
+                sortie.setLength(taille); sortie.seek(taille); sortie.write(o)
+            }
+            taille += o.size
+        }
+
+        fun ajouter(clair: ByteArray, instantMs: Long) {
+            ecrire(flux.morceau(clair, instantMs))
+            // Une coupure de courant fait perdre au plus ces dernieres secondes.
+            if (System.nanoTime() - synchro > SYNCHRO_NS) { sortie.fd.sync(); synchro = System.nanoTime() }
+        }
+
+        /** Etiquette et images connues a cet instant, au cas ou le telephone s'eteindrait. */
+        fun decrire(nouveau: String, a: Annexes) = synchronized(this@Clips) { renommer(nouveau); poser(a) }
+
+        private fun renommer(nouveau: String) {
+            require(ID.matches(nouveau) && souche(nouveau) == souche(id))
+            if (nouveau == id) return
+            // Les annexes sont chiffrees avec l'ancien nom : elles ne s'ouvriraient plus.
+            sansAnnexes(id)
+            fermer()
+            check(annexe(id, PROVISOIRE).renameTo(annexe(nouveau, PROVISOIRE))) { "Clip non renomme" }
+            id = nouveau
+            sortie = RandomAccessFile(annexe(id, PROVISOIRE), "rw").apply { seek(taille) }
+        }
+
+        private fun poser(a: Annexes) {
+            for ((nom, octets) in listOf(MINI to a.mini?.let { coffre.chiffrerMini(id, it) }, PHOTO to a.photo?.let { coffre.chiffrerPhoto(id, it) }, TRACES to a.traces?.let { coffre.chiffrerTraces(id, it) }))
+                if (octets != null) try { annexe(id, nom).writeBytes(octets) } catch (_: Exception) { annexe(id, nom).delete() }
+        }
+
+        /** [entier] : faux si une ecriture a echoue ; la video reste lisible, signalee comme incomplete. */
+        fun finir(nouveau: String, dureeMs: Long, a: Annexes, entier: Boolean = true) {
+            try {
+                if (entier) ecrire(flux.fin(nouveau, dureeMs)) else sortie.setLength(taille)
+                sortie.fd.sync()
+            } finally { fermer() }
+            synchronized(this@Clips) {
+                renommer(nouveau); fermer(); poser(a)
+                check(annexe(id, PROVISOIRE).renameTo(annexe(id, "vsc"))) { "Clip non enregistre" }
+                change()
+                purger()
+            }
+        }
+
+        internal fun fermer() { try { sortie.close() } catch (_: Exception) {} }
+
+        fun abandonner() {
+            fermer()
+            synchronized(this@Clips) { annexe(id, PROVISOIRE).delete(); sansAnnexes(id) }
+        }
     }
-
-    /** [souche] : identifiant sans etiquette. [sauf] : video entiere dont les annexes restent. */
-    @Synchronized
-    fun oublierProvisoire(souche: String, sauf: String? = null) =
-        provisoires(souche).forEach { annexe(it, PROVISOIRE).delete(); if (it != sauf) sansAnnexes(it) }
-
-    private fun provisoires(souche: String) = dossier.list().orEmpty().filter { it.endsWith(".$PROVISOIRE") }
-        .map { it.removeSuffix(".$PROVISOIRE") }.filter { souche(it) == souche }
 
     private fun ecrire(id: String, type: String, chiffre: ByteArray, mini: ByteArray?, traces: ByteArray?, photo: ByteArray?) {
         require(ID.matches(id))
@@ -248,6 +311,7 @@ class Clips(
         private const val TRACES = "traces"
         private const val PHOTO = "photo"
         private const val PROVISOIRE = "part"
+        private const val SYNCHRO_NS = 4_000_000_000L
         private val ANNEXES = listOf(MINI, TRACES, PHOTO)
         const val GO = 1_000_000_000L
         private const val DATE_MIN = 1_767_225_600_000L // 01/01/2026

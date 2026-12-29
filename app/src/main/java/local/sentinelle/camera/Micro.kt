@@ -11,6 +11,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.util.Log
+import local.sentinelle.camera.coeur.Fragments
 import local.sentinelle.camera.coeur.DetecteurSon
 import local.sentinelle.camera.coeur.Ecoute
 import kotlin.concurrent.thread
@@ -19,7 +20,6 @@ import kotlin.math.abs
 /** Garde les dernieres minutes de son compressees en memoire vive ; seules les parties jointes a un clip sont conservees. */
 class Micro(private val contexte: Context, private val sourd: () -> Boolean, private val bruit: () -> Unit) {
     class Morceau(val octets: ByteArray, val tempsUs: Long)
-    class Extrait(val format: MediaFormat, val morceaux: List<Morceau>)
 
     private val memoire = ArrayDeque<Morceau>()
     private var format: MediaFormat? = null
@@ -47,9 +47,15 @@ class Micro(private val contexte: Context, private val sourd: () -> Boolean, pri
     fun arreter() { actif = false; fil?.interrupt() }
 
     /** Son entre deux instants de System.nanoTime(), en microsecondes. */
-    fun extraire(debutUs: Long, finUs: Long): Extrait? = synchronized(memoire) {
-        val m = memoire.filter { it.tempsUs in debutUs..finUs }
-        format?.takeIf { ecoute.son && m.size > 1 }?.let { Extrait(it, m) }
+    fun extraire(debutUs: Long, finUs: Long): List<Morceau> = synchronized(memoire) {
+        if (ecoute.son) memoire.filter { it.tempsUs in debutUs..finUs } else emptyList()
+    }
+
+    /** Description de la piste, ou null si le son n'est pas a enregistrer ou n'arrive pas encore. */
+    fun piste(debutUs: Long, finUs: Long): Fragments.Son? {
+        if (extraire(debutUs, finUs).size < 2) return null
+        val config = synchronized(memoire) { format }?.getByteBuffer("csd-0") ?: return null
+        return Fragments.Son(FREQUENCE, 1, ByteArray(config.remaining()).also { config.duplicate().get(it) })
     }
 
     private fun boucle() {
