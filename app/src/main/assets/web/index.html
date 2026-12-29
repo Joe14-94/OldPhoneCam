@@ -65,7 +65,7 @@
 
     <div class="onglet" id="page-videos" hidden>
       <section id="visionneuse" aria-label="Lecture de la vidéo" hidden>
-        <div id="cadreVideo">
+        <div id="cadreVideo" tabindex="-1" role="group" aria-label="Lecteur vidéo">
           <video id="lecteur" controls controlslist="nodownload" playsinline preload="auto"></video>
           <div id="reperes" aria-hidden="true"></div>
           <div id="attenteVideo" hidden><p id="texteAttente"></p><progress id="avanceVideo" max="100" aria-label="Chargement de la vidéo"></progress></div>

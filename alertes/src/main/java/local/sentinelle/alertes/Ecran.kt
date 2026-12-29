@@ -424,7 +424,7 @@ class Ecran : Activity() {
     }
 
     /** Une ligne du tableau de bord. */
-    private class Rang(val id: String, val etat: TextView, val armer: Button, val version: TextView, val bouton: Button)
+    private class Rang(val id: String, val etat: TextView, val batterie: TextView, val armer: Button, val version: TextView, val bouton: Button)
     private class Tableau(val rangs: List<Rang>, val alertes: Button, val toutes: Button, val chercher: Button, val avis: TextView, val synthese: TextView)
     private var tableau: Tableau? = null
     /** Version de chaque camera, lue depuis l'ouverture de l'ecran. */
@@ -441,9 +441,10 @@ class Ecran : Activity() {
         val rangs = cameras.map { id ->
             page.carte(Reglages(this, id).nom)
             val etat = page.pastille("", Page.Ton.NEUTRE)
+            val batterie = page.texte("")
             val armer = page.principal("Armer la surveillance") { armer(it, id) }
             page.paire("Direct", { voir("direct", id) }, "Vidéos", { voir("videos", id) })
-            Rang(id, etat, armer, page.texte("Lecture de la version…"), page.second("Mettre à jour cette caméra") { mettreAJour(listOf(id)) })
+            Rang(id, etat, batterie, armer, page.texte("Lecture de la version…"), page.second("Mettre à jour cette caméra") { mettreAJour(listOf(id)) })
         }
         autorisations()
         page.carte("Versions")
@@ -480,6 +481,8 @@ class Ecran : Activity() {
             val e = Ecoute.etatDe(this, r.id)
             val (texte, ton) = Parc.statut(e).let { (x, bon) -> x to (if (bon == null) Page.Ton.NEUTRE else if (bon) Page.Ton.BON else Page.Ton.ALERTE) }
             if (r.etat.text.toString() != texte) page.teinter(r.etat, texte, ton)
+            val b = Parc.batterie(e)
+            if (r.batterie.text.toString() != b?.first.orEmpty()) page.imager(r.batterie, b?.first.orEmpty(), R.drawable.batterie, if (e.secteur == true) R.drawable.prise else 0, b?.second == true)
             val v = versions[r.id]
             val ligne = when {
                 v == null -> if (r.id in lectures) "Lecture de la version…" else "Version inconnue : la caméra n'a pas répondu"

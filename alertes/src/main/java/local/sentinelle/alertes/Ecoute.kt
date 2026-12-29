@@ -77,6 +77,9 @@ class Ecoute : Service() {
         @Volatile var joignable: Boolean? = null
         /** Surveillance active ou non ; null si on ne le sait pas. */
         @Volatile var arme: Boolean? = null
+        /** Batterie et cable ; null pour une camera d'avant la version 0.24.1. */
+        @Volatile var batterie: Int? = null
+        @Volatile var secteur: Boolean? = null
         private val fil = thread(name = "ecoute-$id", start = false) { boucle() }
 
         fun demarrer() = fil.start()
@@ -140,6 +143,8 @@ class Ecoute : Service() {
                     debutPanne = 0
                     // Une camera d'avant la version 0.17.0 ne donne pas cette information.
                     arme = if (j.has("arme")) j.getBoolean("arme") else null
+                    batterie = if (j.has("batterie")) j.getInt("batterie") else null
+                    secteur = if (j.has("secteur")) j.getBoolean("secteur") else null
                     montrerEtat()
                     if (r.torAInscrire && SystemClock.elapsedRealtime() >= prochainTor) {
                         prochainTor = SystemClock.elapsedRealtime() + 600_000
@@ -348,7 +353,7 @@ class Ecoute : Service() {
         private val suivis = java.util.concurrent.ConcurrentHashMap<String, Suivi>()
         fun etatDe(c: Context, id: String): Parc.Etat {
             val r = Reglages(c, id); val s = suivis[id]
-            return Parc.Etat(r.nom, s?.joignable, s?.arme, Route.de(c, id).parTor, r.refuse)
+            return Parc.Etat(r.nom, s?.joignable, s?.arme, Route.de(c, id).parTor, r.refuse, s?.batterie, s?.secteur)
         }
         /** La camera rend la main au bout de 50 secondes au plus. */
         private const val ATTENTE_MAX = 90_000L

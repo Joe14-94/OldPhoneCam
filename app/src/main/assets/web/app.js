@@ -866,7 +866,10 @@ async function dechiffrer(id, tampon) {
   return crypto.subtle.decrypt({ name: 'AES-GCM', iv: o.slice(6 + n, 18 + n), additionalData: new TextEncoder().encode('VSC1' + id) }, aes, o.slice(18 + n));
 }
 
+/** Change à chaque ouverture et fermeture : une lecture remplacée s'arrête, même s'il s'agit de la même vidéo. */
+let tourLecture = 0;
 function fermerLecteur() {
+  tourLecture++;
   $('lecteur').pause(); $('lecteur').removeAttribute('src'); $('visionneuse').hidden = true;
   if (urlClip) URL.revokeObjectURL(urlClip);
   urlClip = null; idLu = ''; montrerTraces(null);
@@ -886,6 +889,7 @@ for (const c of ['m', 'v', 'p']) {
   const d = document.createElement('div'), t = document.createElement('span');
   d.className = 'trace ' + c; d.hidden = true; d.append(t); $('reperes').append(d); cadres[c] = d;
 }
+const tete = document.createElement('i'); tete.id = 'tete';
 const bandeau = document.createElement('p'); bandeau.hidden = true; $('reperes').append(bandeau);
 const heure = ms => new Date(ms).toLocaleTimeString('fr-FR');
 
@@ -930,13 +934,20 @@ function montrerTraces(j) {
 }
 
 function dessinerFrise() {
-  const duree = $('lecteur').duration * 1000, l = traces && duree > 0 && isFinite(duree) ? traces.passages : [];
-  $('frise').hidden = !l.length;
+  const duree = $('lecteur').duration * 1000, connue = duree > 0 && isFinite(duree), l = traces && connue ? traces.passages : [];
+  $('frise').hidden = !connue;
   $('frise').replaceChildren(...l.map(p => {
     const i = document.createElement('i');
     i.className = p.cause; i.style.left = Math.min(99, p.ms / duree * 100) + '%'; i.style.width = Math.max(1, (p.fin - p.ms) / duree * 100) + '%';
     return i;
-  }));
+  }), tete);
+  placerTete();
+}
+
+/** Trait vertical : l'image affichée, par rapport à toute la vidéo. */
+function placerTete() {
+  const v = $('lecteur');
+  if (v.duration > 0 && isFinite(v.duration)) tete.style.left = Math.min(100, v.currentTime / v.duration * 100) + '%';
 }
 
 /** Zone à l'instant [t]. Une personne ou un véhicule n'est cherché que de temps en temps : le cadre glisse d'une position à la suivante. */
@@ -950,6 +961,7 @@ function zoneA(liste, t, glisse) {
 }
 
 function dessinerReperes() {
+  placerTete();
   const v = $('lecteur'), actif = traces && v.videoWidth && $('voirReperes').getAttribute('aria-pressed') === 'true';
   // La vidéo est centrée dans le lecteur, avec des bandes noires si ses proportions diffèrent.
   const k = Math.min(v.clientWidth / v.videoWidth, v.clientHeight / v.videoHeight), l = v.videoWidth * k, h = v.videoHeight * k;
@@ -993,6 +1005,7 @@ else $('pleinEcran').hidden = true;
 $('pleinEcran').addEventListener('click', () => $('cadreVideo').requestFullscreen().catch(() => { $('avisReperes').textContent = 'Plein écran impossible.'; }));
 $('sortirPlein').addEventListener('click', () => document.exitFullscreen());
 
+const ENTIERE = 'Ce téléphone ne lit pas les vidéos au fil de l\'eau : elle doit arriver entière.';
 const INTERROMPU = 'La fin manque : l\'enregistrement a été interrompu.';
 
 /** Lit les octets d'une vidéo à partir de [debut], par quantités demandées. Une liaison figée est coupée. */
@@ -1023,12 +1036,12 @@ async function suivreOctets(id, debut, arret, avance) {
 
 /**
  * Lit une vidéo pendant qu'elle arrive. Avancer dans la vidéo ne reçoit que la partie utile.
- * Rend faux si cette vidéo, ou ce navigateur, demande de tout recevoir d'abord. [pret] est appelé à la première image.
+ * Rend la raison, en clair, si cette vidéo ou ce navigateur demande de tout recevoir d'abord ; sinon une chaîne vide. [pret] est appelé à la première image.
  */
 async function lireAuFil(id, avance, pret) {
   const Source = window.MediaSource;
-  if (!Source) return false;
-  const actif = () => idLu === id && ouvert, v = $('lecteur'), places = [], charges = new Set();
+  if (!Source) return ENTIERE;
+  const tour = tourLecture, actif = () => tour === tourLecture && ouvert, v = $('lecteur'), places = [], charges = new Set();
   let recus = 0, d = null, index = null, source = null, tampon = null, rang = 0, cible = null, arret = null, echecs = 0, entiere = false, file = Promise.resolve();
   const compter = (n, t) => { recus += n; if (!charges.has(1)) avance(recus, t); };
   const bout = appel('/api/clip/' + id, undefined, { Range: 'bytes=-16384' }).then(async r => r.ok ? new Uint8Array(await r.arrayBuffer()) : null).catch(() => null);
@@ -1046,6 +1059,24 @@ async function lireAuFil(id, avance, pret) {
     if (!charges.has(k) && k !== rang) { cible = k; if (arret) arret.abort(); }
   };
   v.addEventListener('seeking', deplacer);
+  // Liaison plus lente que la vidéo : mieux vaut quelques pauses nettes qu'une image saccadée. L'avance demandée double à chaque arrêt.
+  let attend = false, avanceVoulue = 2;
+  const enAvance = () => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.1 && v.buffered.end(i) > v.currentTime) return v.buffered.end(i) - v.currentTime; return 0; };
+  const reprendre = () => { attend = false; $('attenteVideo').hidden = true; v.play().catch(e => { if (e.name === 'NotAllowedError' && actif() && v.paused) $('demarrer').hidden = false; }); };
+  const manque = async () => {
+    // Un manque très court se comble seul.
+    await pause(700);
+    if (attend || !actif() || v.paused || v.seeking || v.readyState > 2 || charges.has(-1) || v.currentTime < 0.2) return;
+    attend = true; avanceVoulue = Math.min(16, avanceVoulue * 2); v.pause();
+    $('texteAttente').textContent = 'Liaison plus lente que la vidéo : la suite arrive…'; $('avanceVideo').value = 0; $('attenteVideo').hidden = false;
+  };
+  const verifierAvance = () => {
+    if (!attend) return;
+    if (!v.paused) { attend = false; $('attenteVideo').hidden = true; return; }
+    $('avanceVideo').value = Math.min(100, enAvance() / avanceVoulue * 100);
+    if (enAvance() >= avanceVoulue) reprendre();
+  };
+  v.addEventListener('waiting', manque);
   try {
     while (actif()) {
       if (cible !== null) { rang = cible; cible = null; }
@@ -1063,7 +1094,7 @@ async function lireAuFil(id, avance, pret) {
         if (!d) {
           const t = await f.lire(6);
           if (!t) throw Object.assign(new Error('vidéo vide'), { definitif: true });
-          if (Video2.magie(t) !== 'VSC2') return false;
+          if (Video2.magie(t) !== 'VSC2') return 'Ancienne vidéo : elle doit arriver entière avant d\'être lue.';
           const c = await f.lire(t[4] << 8 | t[5]);
           if (!c) throw new Error('liaison coupée');
           d = await Video2.ouvrir(id, Video2.joindre([t, c]), cle).catch(() => { throw Object.assign(new Error('clip altéré'), { definitif: true }); });
@@ -1086,7 +1117,7 @@ async function lireAuFil(id, avance, pret) {
           if (dernier) { entiere = true; index = index || clair; break; }
           if (!rang) {
             const genre = Video2.type(clair);
-            if (!Source.isTypeSupported(genre)) return false;
+            if (!Source.isTypeSupported(genre)) return `Ce téléphone ne lit pas ce format au fil de l'eau (${genre.split('"')[1]}) : la vidéo doit arriver entière.`;
             source = new Source(); urlClip = URL.createObjectURL(source);
             const ouverte = new Promise(ok => source.addEventListener('sourceopen', ok, { once: true }));
             v.src = urlClip; await ouverte;
@@ -1095,13 +1126,14 @@ async function lireAuFil(id, avance, pret) {
           }
           await donner(clair);
           charges.add(rang); if (charges.size === 2) pret();
+          verifierAvance();
           ou += 4 + n; places[++rang] = ou; echecs = 0;
         }
       } catch (e) {
-        if (!actif()) return true;
+        if (!actif()) return '';
         if (cible !== null) continue;
         // Trop de vidéo d'avance pour ce téléphone : elle sera reçue entière, puis lue.
-        if (e.name === 'QuotaExceededError') return false;
+        if (e.name === 'QuotaExceededError') return ENTIERE;
         if (e.definitif || v.error) throw e;
         echecs = recus > avant ? 1 : echecs + 1;
         if (echecs > 3) throw new Error('la liaison avec la caméra est trop instable. Réessayez.');
@@ -1109,12 +1141,20 @@ async function lireAuFil(id, avance, pret) {
         await pause(1500);
       } finally { if (f) f.fermer(); else arret.abort(); }
     }
-    if (!actif()) return true;
+    if (!actif()) return '';
     if (!charges.has(1)) throw new Error('vidéo vide');
+    charges.add(-1);
     await ensuite(() => { if (source.readyState === 'open') source.endOfStream(); });
     if (!entiere) $('avisReperes').textContent = INTERROMPU;
-    return true;
-  } finally { v.removeEventListener('seeking', deplacer); }
+    return '';
+  } finally { v.removeEventListener('seeking', deplacer); v.removeEventListener('waiting', manque); if (attend && actif()) reprendre(); }
+}
+
+/** Après la fermeture de la photo, le navigateur rend le focus à la liste : le lecteur le reprend. */
+function allerAuLecteur() {
+  if ($('visionneuse').hidden) return;
+  $('cadreVideo').focus({ preventScroll: true });
+  $('visionneuse').scrollIntoView({ block: 'start' });
 }
 
 /** Le lecteur s'ouvre tout de suite sur la miniature : le chargement peut durer, surtout à distance. */
@@ -1122,35 +1162,39 @@ async function lire(id, bouton) {
   bouton.disabled = true;
   fermerLecteur();
   $('lecteur').load();
+  const tour = tourLecture;
   idLu = id; $('avis').textContent = '';
   if (minis.has(id)) $('lecteur').poster = minis.get(id); else $('lecteur').removeAttribute('poster');
   // Sans vidéo, les commandes du lecteur ne feraient rien : elles sont remplacées par l'avancement.
   $('lecteur').controls = false;
   $('texteAttente').textContent = 'Connexion à la caméra…'; $('avanceVideo').removeAttribute('value'); $('attenteVideo').hidden = false;
   $('visionneuse').hidden = false;
-  $('visionneuse').scrollIntoView({ block: 'start' });
+  allerAuLecteur(); requestAnimationFrame(allerAuLecteur);
   try {
+    let motif = '';
     const mo = o => (o / 1e6).toFixed(1).replace('.', ',');
     const avance = (n, t, coupee) => {
-      if (idLu !== id) return false;
-      $('texteAttente').textContent = coupee ? `Liaison coupée, reprise… ${mo(n)} Mo déjà reçus` : `Chargement : ${mo(n)} sur ${mo(t)} Mo`;
+      if (tour !== tourLecture) return false;
+      $('texteAttente').textContent = coupee ? `Liaison coupée, reprise… ${mo(n)} Mo déjà reçus` : `${motif}Chargement : ${mo(n)} sur ${mo(t)} Mo`;
       if (t) $('avanceVideo').value = n / t * 100;
     };
     const pret = () => {
       $('attenteVideo').hidden = true; $('lecteur').controls = true; bouton.disabled = false;
       chargerTraces(id);
       // Après une longue attente, Android peut refuser le départ automatique.
-      $('lecteur').play().catch(() => { if (idLu === id && $('lecteur').paused) $('demarrer').hidden = false; });
+      $('lecteur').play().catch(e => { if (e.name === 'NotAllowedError' && tour === tourLecture && $('lecteur').paused) $('demarrer').hidden = false; });
     };
-    if (await lireAuFil(id, avance, pret) || idLu !== id) return;
+    const raison = await lireAuFil(id, avance, pret);
+    if (!raison || tour !== tourLecture) return;
+    $('attenteVideo').hidden = false; motif = raison + ' ';
     const clair = await obtenir(id, avance);
     // Une autre vidéo a été demandée entre-temps.
-    if (idLu !== id) return;
+    if (tour !== tourLecture) return;
     urlClip = URL.createObjectURL(new Blob([clair], { type: 'video/mp4' }));
     $('lecteur').src = urlClip;
     pret();
     if (clair.incomplete) $('avisReperes').textContent = INTERROMPU;
-  } catch (e) { if (idLu === id) { fermerLecteur(); $('avis').textContent = 'Lecture impossible : ' + (e.message || 'clip altéré'); } }
+  } catch (e) { if (tour === tourLecture) { fermerLecteur(); $('avis').textContent = 'Lecture impossible : ' + (e.message || 'clip altéré'); } }
   finally { bouton.disabled = false; }
 }
 

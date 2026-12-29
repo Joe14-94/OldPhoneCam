@@ -75,6 +75,24 @@ class Fragments(private val video: Video, private val son: Son?) {
 
     companion object {
         private const val HORLOGE = 90_000
+        /** Trame AAC-LC mono sans aucun son. */
+        private val SILENCE = byteArrayOf(0x00, 0xc8.toByte(), 0x00, 0x80.toByte(), 0x23, 0x80.toByte())
+
+        /**
+         * Remplit de silence les trous du son, qui figeraient la lecture jusqu'a la fin du chargement. Mono seulement.
+         * [attenduUs] : instant de la prochaine trame. Un retard de moins d'une seconde est laisse au fragment suivant.
+         */
+        fun combler(sons: List<Image>, attenduUs: Long, finUs: Long, frequence: Int): List<Image> {
+            val trame = 1024 * 1_000_000L / frequence
+            val r = ArrayList<Image>(sons.size)
+            var t = attenduUs
+            for (s in sons) {
+                while (s.tempsUs - t >= 3 * trame) { r.add(Image(SILENCE, t, true)); t += trame }
+                r.add(s); t = s.tempsUs + trame
+            }
+            if (finUs - t > 1_000_000) while (finUs - t >= trame) { r.add(Image(SILENCE, t, true)); t += trame }
+            return r
+        }
         private val VIDE = ByteArray(0)
         private val String.b get() = toByteArray(Charsets.ISO_8859_1)
         private fun i32(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())

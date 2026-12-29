@@ -617,7 +617,9 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             micro.piste(debutSon, System.nanoTime() / 1000).also { c.avecSon = it != null }).also { c.mp4 = it }
         // Un son arrive en retard part avec le fragment suivant.
         val son = if (c.avecSon) micro.extraire(c.sonUs, finUs - c.decalage) else emptyList()
-        if (son.isNotEmpty()) c.sonUs = son.last().tempsUs + 1
+        val sons = if (c.avecSon) Fragments.combler(son.map { Fragments.Image(it.octets, it.tempsUs - debutSon, true) }, c.sonUs - debutSon, finUs - c.debutUs, Micro.FREQUENCE) else emptyList()
+        // Une trame dure 21 ms : la suivante est acceptee des la moitie, car l'horloge du micro peut etre recalee.
+        if (sons.isNotEmpty()) c.sonUs = debutSon + sons.last().tempsUs + 10_000
         val poids = images.sumOf { it.octets.size.toLong() }
         if (enAttente.addAndGet(poids) > ATTENTE_MAX) { enAttente.addAndGet(-poids); perdre(c, "stockage trop lent", null); return }
         val id = identifiant()
@@ -628,7 +630,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
                 if (c.perdue) return@execute
                 if (premier) c.retenus.add(0L to mp4.entete())
                 c.retenus.add((images[0].tempsUs - c.debutUs) / 1000 to mp4.fragment(images.map { Fragments.Image(it.octets, it.tempsUs - c.debutUs, it.cle) },
-                    son.map { Fragments.Image(it.octets, it.tempsUs - debutSon, true) }, finUs - c.debutUs))
+                    sons, finUs - c.debutUs))
                 if (garder || c.retenus.sumOf { it.second.size } > RETENUE_MAX) vider(c, id)
             } catch (e: Throwable) { perdre(c, "ecriture impossible", e) } finally { enAttente.addAndGet(-poids) }
         }

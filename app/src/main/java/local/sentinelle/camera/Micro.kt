@@ -164,7 +164,7 @@ class Micro(private val contexte: Context, private val sourd: () -> Boolean, pri
 
     companion object {
         private const val TAG = "Sentinelle"
-        private const val FREQUENCE = 48_000
+        const val FREQUENCE = 48_000
         private const val TRANCHE = 4_800
         /** Plus long que le plus long clip possible ; environ 2 Mo. */
         private const val MEMOIRE_US = 240_000_000L

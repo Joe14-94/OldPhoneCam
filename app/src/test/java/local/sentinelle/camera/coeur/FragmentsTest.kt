@@ -48,6 +48,18 @@ class FragmentsTest {
         }
     }
 
+    @Test fun `les trous du son sont remplis de silence`() {
+        val tr = 1024 * 1_000_000L / 48_000
+        fun son(n: Int, debut: Long) = List(n) { Fragments.Image(ByteArray(9) { 1 }, debut + it * tr, true) }
+        fun verifier(l: List<Fragments.Image>, debut: Long) { var t = debut; for (x in l) { assertTrue("${x.tempsUs - t}", x.tempsUs - t in 0 until 3 * tr); t = x.tempsUs + tr } }
+        val plein = son(47, 0); assertEquals("rien a combler", plein, Fragments.combler(plein, 0, 1_000_000, 48_000))
+        // Son en retard de moins d'une seconde : il viendra avec le fragment suivant.
+        assertTrue(Fragments.combler(emptyList(), 0, 900_000, 48_000).isEmpty())
+        val muet = Fragments.combler(emptyList(), 5_000_000, 7_000_000, 48_000); verifier(muet, 5_000_000); assertTrue(7_000_000 - muet.last().tempsUs < 2 * tr)
+        verifier(Fragments.combler(son(10, 0) + son(10, 600_000), 0, 1_000_000, 48_000), 0)
+        verifier(Fragments.combler(son(10, 400_000), 0, 1_000_000, 48_000), 0)
+    }
+
     @Test fun `sans son, une seule piste`() {
         val f = Fragments(Fragments.Video(640, 480, 0, sps, pps), null); val e = f.entete()
         assertEquals(1, trouver(e, "moov").let { boites(e, it.second, it.third) }.count { it.first == "trak" })

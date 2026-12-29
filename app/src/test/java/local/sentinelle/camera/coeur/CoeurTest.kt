@@ -637,6 +637,7 @@ class ServeurTest {
 
     class Faux(private val photo: ByteArray? = null, private val alertes: Alertes? = null) : Appareil {
         override val surveille get() = arme
+        override val alimentation get() = 55 to true
         @Volatile var arme = true; @Volatile var angle = 0; @Volatile var faces = listOf(Face.ARRIERE)
         val zones = java.util.concurrent.ConcurrentHashMap<Face, Zones>()
         @Volatile var paquet: Paquet? = null

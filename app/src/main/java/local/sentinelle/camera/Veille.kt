@@ -288,6 +288,7 @@ class Veille : Service(), Appareil {
     }
 
     override val surveille get() = reglages.arme
+    override val alimentation get() = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)).let { (it?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1) to secteur(it) }
 
     override fun armer(actif: Boolean) {
         if (reglages.arme != actif) alertes.ajouter(if (actif) Alertes.ARME else Alertes.DESARME)

@@ -20,7 +20,7 @@ object Parc {
     /** Nom saisi, sur une ligne et assez court pour une notification. Null s'il est vide. */
     fun nettoyer(nom: String): String? = nom.replace(Regex("[\\p{C}\\s]+"), " ").trim().take(30).trim().ifEmpty { null }
 
-    class Etat(val nom: String, val joignable: Boolean?, val arme: Boolean?, val parTor: Boolean, val refuse: Boolean = false)
+    class Etat(val nom: String, val joignable: Boolean?, val arme: Boolean?, val parTor: Boolean, val refuse: Boolean = false, val batterie: Int? = null, val secteur: Boolean? = null)
 
     /** Etat court pour le tableau de bord. Second element : tout va bien, un probleme, ou null si on ne sait pas encore. */
     fun statut(e: Etat): Pair<String, Boolean?> {
@@ -33,6 +33,13 @@ object Parc {
             e.arme == null -> "● Connectée $voie" to true
             else -> "● Surveillance active, $voie" to true
         }
+    }
+
+    /** Batterie de la camera : texte, puis vrai s'il faut s'en inquieter. Null si elle est injoignable, ou trop ancienne pour le dire. */
+    fun batterie(e: Etat): Pair<String, Boolean>? {
+        val n = e.batterie?.takeIf { it in 0..100 } ?: return null
+        if (e.joignable != true || e.refuse || e.secteur == null) return null
+        return "$n %, " + (if (e.secteur) "branchée" else "débranchée") to (!e.secteur && n <= 20)
     }
 
     /** Une ligne pour toutes les cameras. Ce qui ne va pas passe avant le reste. */

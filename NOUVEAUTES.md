@@ -1,5 +1,19 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.24.1
+
+### Améliorations
+
+- **Batterie des caméras :** l'accueil d'Alertes montre le niveau de chaque caméra et un symbole de prise si elle est branchée. La caméra doit être en 0.24.1.
+- **Repère de lecture :** un trait rouge montre l'image lue par rapport à toute la vidéo.
+- **Lecteur :** l'écran se place sur la vidéo dès qu'elle est ouverte.
+- **Liaison lente :** la lecture s'arrête le temps de prendre de l'avance, et la page dit pourquoi une vidéo doit arriver entière.
+
+### Corrections
+
+- **Lecture immédiate :** un trou dans le son ne bloque plus la lecture jusqu'à la fin du chargement, pour les nouvelles vidéos.
+- **Même vidéo :** la rouvrir pendant son chargement ne fait plus échouer la lecture.
+
 ## 0.24.0
 
 Les anciennes vidéos restent lisibles, sans changement. Les nouvelles ne se lisent pas avec une caméra revenue à une version précédente.

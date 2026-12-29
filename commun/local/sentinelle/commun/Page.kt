@@ -117,6 +117,15 @@ class Page(private val a: Activity) {
     fun pastille(t: String, ton: Ton) = poser(brut(t, 14f, ton.texte, true).apply { setPadding(dp(12), dp(6), dp(12), dp(6)); teinter(this, t, ton) }, 6, ViewGroup.LayoutParams.WRAP_CONTENT)
     fun teinter(v: TextView, t: String, ton: Ton) { v.text = t; v.setTextColor(couleur(ton.texte)); v.background = forme(ton.fond, 99) }
 
+    /** Texte precede d'un dessin et suivi d'un autre (0 : aucun). Le texte dit deja tout : les dessins ne sont pas lus. */
+    fun imager(v: TextView, t: String, avant: Int, apres: Int, alerte: Boolean) {
+        val teinte = couleur(if (alerte) "danger" else "doux")
+        fun dessin(n: Int) = if (n == 0) null else a.getDrawable(n)!!.mutate().apply { setTint(teinte); setBounds(0, 0, dp(20), dp(20)) }
+        v.layoutParams = v.layoutParams.apply { width = ViewGroup.LayoutParams.WRAP_CONTENT }
+        v.text = t; v.setTextColor(teinte); v.compoundDrawablePadding = dp(6); v.gravity = Gravity.CENTER_VERTICAL
+        v.setCompoundDrawablesRelative(dessin(avant), null, dessin(apres), null)
+    }
+
     private fun bouton(t: String, encre: String, fond: String?, action: (Button) -> Unit) = Button(a).apply {
         text = t; isAllCaps = false; textSize = 16f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         val c = couleur(encre)

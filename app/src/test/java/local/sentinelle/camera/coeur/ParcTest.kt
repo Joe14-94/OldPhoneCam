@@ -51,4 +51,11 @@ class ParcTest {
         assertEquals("● Connexion…" to null, Parc.statut(e("A", joignable = null)))
         assertEquals(false, Parc.statut(e("A", refuse = true)).second)
     }
+
+    @Test fun `la batterie n'est montree que si elle est connue et actuelle`() {
+        fun b(n: Int?, s: Boolean?, joignable: Boolean? = true) = Parc.batterie(Parc.Etat("a", joignable, true, false, false, n, s))
+        assertEquals("55 %, branchée" to false, b(55, true)); assertEquals("60 %, débranchée" to false, b(60, false))
+        assertEquals("20 %, débranchée" to true, b(20, false)); assertEquals("5 %, branchée" to false, b(5, true))
+        for (x in listOf(b(null, null), b(-1, true), b(55, null), b(55, true, false), b(55, true, null))) assertEquals(null, x)
+    }
 }
