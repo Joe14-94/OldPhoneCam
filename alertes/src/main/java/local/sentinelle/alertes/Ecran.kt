@@ -57,6 +57,9 @@ import local.sentinelle.commun.expliquer
 import java.io.OutputStream
 import kotlin.concurrent.thread
 
+/** Attente du retour d'une camera mise a jour, en millisecondes. */
+private const val ATTENTE_INSTALLATION = 300_000L
+
 /** Accueil : etat de la liaison, acces a la camera, version de l'application, reglages de ce telephone. */
 class Ecran : Activity() {
     private lateinit var page: Page
@@ -85,8 +88,8 @@ class Ecran : Activity() {
 
     // Au retour des reglages d'Android, les demandes satisfaites disparaissent. Une saisie en cours est gardee.
     override fun onRestart() { super.onRestart(); if (!occupe && !lecture && !ajout && (Cameras.liste(this).isNotEmpty() || CameraLocale.chercher(this) != null)) afficher() }
-    override fun onStart() { super.onStart(); main.post(suivi) }
-    override fun onStop() { main.removeCallbacks(suivi); super.onStop() }
+    override fun onStart() { super.onStart(); main.post(suivi); if (Chantier.actif) main.post(bandeau) }
+    override fun onStop() { main.removeCallbacks(suivi); main.removeCallbacks(bandeau); super.onStop() }
 
     private val suivi = object : Runnable {
         override fun run() { suivies.forEach(::rafraichir); if (tableau != null) { montrerTableau(); if (SystemClock.elapsedRealtime() - luesLe > 30_000) lireVersions() }; main.postDelayed(this, 2_000) }
@@ -425,7 +428,8 @@ class Ecran : Activity() {
 
     /** Une ligne du tableau de bord. */
     private class Rang(val id: String, val etat: TextView, val batterie: TextView, val armer: Button, val version: TextView, val bouton: Button)
-    private class Tableau(val rangs: List<Rang>, val alertes: Button, val toutes: Button, val chercher: Button, val avis: TextView, val synthese: TextView)
+    private class Bandeau(val carte: View, val titre: TextView, val barre: android.widget.ProgressBar, val detail: TextView, val fermer: Button)
+    private class Tableau(val bandeau: Bandeau, val rangs: List<Rang>, val alertes: Button, val toutes: Button, val chercher: Button, val avis: TextView, val synthese: TextView)
     private var tableau: Tableau? = null
     /** Version de chaque camera, lue depuis l'ouverture de l'ecran. */
     private val versions = HashMap<String, Liaison.Version>()
@@ -438,6 +442,10 @@ class Ecran : Activity() {
     /** Toutes les cameras, puis Alertes : etat, version, et ce qu'il y a a faire. */
     private fun accueil(cameras: List<String>) {
         page.entete("OldPhoneCam Alertes", if (cameras.size > 1) "${cameras.size} caméras" else "Vos alertes et votre caméra")
+        val bandeau = page.carte().let { c ->
+            Bandeau(c, page.fort("", 17f), page.avancement(), page.texte("").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE }, page.discret("Fermer") { Chantier.fermer(); montrerTableau() })
+        }
+        bandeau.titre.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         val rangs = cameras.map { id ->
             page.carte(Reglages(this, id).nom)
             val etat = page.pastille("", Page.Ton.NEUTRE)
@@ -453,7 +461,7 @@ class Ecran : Activity() {
         val toutes = page.principal("Mettre à jour toutes les caméras") { mettreAJour(enRetard()) }
         val message = page.texte(avis)
         val chercher = page.discret("Rechercher une nouvelle version") { chercherVersion(true) }
-        tableau = Tableau(rangs, alertes, toutes, chercher, message, page.texte(""))
+        tableau = Tableau(bandeau, rangs, alertes, toutes, chercher, message, page.texte(""))
         montrerTableau()
         lireVersions()
         if (Commun(this).versions && !travail && SystemClock.elapsedRealtime() - chercheeA > 60_000) chercherVersion(false)
@@ -472,11 +480,30 @@ class Ecran : Activity() {
     /** Alertes proposee par une camera a jour, plus recente que celle-ci. */
     private fun chezUneCamera() = versions.entries.filter { it.value.code > Installation.version(this) }.maxByOrNull { it.value.code }
 
+    private fun montrerBandeau(b: Bandeau) {
+        val v = Chantier.vue
+        b.carte.visibility = if (v == null) View.GONE else View.VISIBLE
+        if (Chantier.actif) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (v == null) return
+        if (b.titre.text.toString() != v.titre) b.titre.text = v.titre
+        if (b.detail.text.toString() != v.detail) b.detail.text = v.detail
+        b.barre.visibility = if (v.fini) View.GONE else View.VISIBLE
+        b.barre.isIndeterminate = v.pourcent == null
+        v.pourcent?.let { b.barre.progress = it }
+        b.fermer.visibility = if (v.fini) View.VISIBLE else View.GONE
+    }
+
+    /** Plus souvent que le reste du tableau, pour que la barre avance sans a-coups. */
+    private val bandeau = object : Runnable {
+        override fun run() { tableau?.let { montrerBandeau(it.bandeau) }; if (Chantier.actif) main.postDelayed(this, 300) else if (tableau != null) montrerTableau() }
+    }
+
     private fun montrerTableau() {
         val t = tableau ?: return
         val p = Publication.derniere(this)
         val retard = enRetard()
-        fun montrer(b: Button, oui: Boolean) { b.visibility = if (oui) View.VISIBLE else View.GONE; b.isEnabled = !travail }
+        fun montrer(b: Button, oui: Boolean) { b.visibility = if (oui) View.VISIBLE else View.GONE; b.isEnabled = !travail && !Chantier.actif }
+        montrerBandeau(t.bandeau)
         for (r in t.rangs) {
             val e = Ecoute.etatDe(this, r.id)
             val (texte, ton) = Parc.statut(e).let { (x, bon) -> x to (if (bon == null) Page.Ton.NEUTRE else if (bon) Page.Ton.BON else Page.Ton.ALERTE) }
@@ -497,7 +524,7 @@ class Ecran : Activity() {
         t.alertes.text = "Mettre à jour Alertes en $nouvelle"
         montrer(t.alertes, nouvelle != null)
         montrer(t.toutes, retard.size > 1)
-        t.chercher.isEnabled = !travail
+        t.chercher.isEnabled = !travail && !Chantier.actif
         if (t.avis.text.toString() != avis) t.avis.text = avis
         val synthese = if (p != null && (retard.isNotEmpty() || nouvelle != null)) p.synthese else ""
         if (t.synthese.text.toString() != synthese) t.synthese.text = synthese
@@ -522,14 +549,19 @@ class Ecran : Activity() {
         }
     }
 
-    /** Lance [action] hors du fil d'affichage ; elle rend le message a montrer. */
-    private fun travailler(debut: String, action: () -> String) {
-        if (travail) return
-        travail = true; avis = debut; montrerTableau()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    /** Lance [action] hors du fil d'affichage ; elle rend le titre et le detail du bilan. Le suivi s'affiche en haut de la page. */
+    private fun travailler(debut: String, action: () -> Pair<String, String>) {
+        if (travail || Chantier.actif) return
+        Chantier.etape(debut)
+        avis = ""
+        montrerTableau(); page.haut()
+        main.removeCallbacks(bandeau); main.post(bandeau)
         thread {
-            val t = try { action() } catch (e: java.io.IOException) { "Mise à jour impossible : ${raison(e, "la liaison a été coupée. Vérifiez votre connexion, puis réessayez.")}" } catch (_: Exception) { "Mise à jour impossible." }
-            runOnUiThread { travail = false; avis = t; window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (!isDestroyed) { montrerTableau(); lireVersions() } }
+            val (titre, detail) = try { action() }
+                catch (e: java.io.IOException) { "Mise à jour impossible" to raison(e, "La liaison a été coupée. Vérifiez votre connexion, puis réessayez.").replaceFirstChar { it.uppercase() } }
+                catch (e: Exception) { android.util.Log.w("SentinelleAlertes", "Mise a jour impossible", e); "Mise à jour impossible" to "Réessayez dans un instant." }
+            Chantier.finir(titre, detail)
+            runOnUiThread { if (!isDestroyed) { montrerTableau(); lireVersions() } }
         }
     }
 
@@ -539,19 +571,47 @@ class Ecran : Activity() {
         AlertDialog.Builder(this).setTitle(if (cameras.size > 1) "Mettre à jour ${cameras.size} caméras en ${p.nom} ?" else "Mettre à jour « ${Reglages(this, cameras[0]).nom} » en ${p.nom} ?")
             .setMessage("La surveillance s'interrompt quelques instants. Les vidéos et les réglages sont conservés. Si la caméra a Android 11, il faudra confirmer sur son écran.")
             .setPositiveButton("Mettre à jour") { _, _ ->
-                travailler("Téléchargement, puis envoi… Plusieurs minutes à distance. Gardez cette page ouverte.") {
-                    val apk = p.telecharger()
+                travailler("Étape 1 sur 3 : téléchargement de la version ${p.nom}") {
+                    val apk = p.telecharger(Chantier.mesurer("Étape 1 sur 3 : téléchargement de la version ${p.nom}", p.taille.toLong()))
                     // Une camera absente ne doit pas empecher les autres d'etre mises a jour.
-                    cameras.joinToString("\n") { id ->
+                    val bilans = LinkedHashMap<String, String>()
+                    val envoyees = cameras.filter { id ->
                         val r = Reglages(this, id)
-                        val bilan = try {
+                        try {
                             val jeton = r.acces()?.first ?: throw java.io.IOException("ouvrez d'abord cette caméra sur ce téléphone")
-                            liaisonAvec(id).mettreAJour(apk, jeton)?.let { "refusée : $it" } ?: "installation lancée. Sa nouvelle version s'affichera ici dans quelques minutes."
-                        } catch (e: Exception) { "échec, ${raison(e, "la liaison a été coupée. Réessayez.")}" }
-                        "${r.nom} : $bilan"
+                            Chantier.etape("Étape 2 sur 3 : connexion à « ${r.nom} »")
+                            val l = liaisonAvec(id)
+                            val refus = l.mettreAJour(apk, jeton, Chantier.mesurer("Étape 2 sur 3 : envoi à « ${r.nom} »", apk.size.toLong()).let { note ->
+                                { n -> if (n < apk.size) note(n) else Chantier.etape("Étape 2 sur 3 : « ${r.nom} » vérifie le fichier") } })
+                            if (refus != null) bilans[id] = "refusée, $refus"
+                            refus == null
+                        } catch (e: Exception) { bilans[id] = "échec, ${raison(e, "la liaison a été coupée. Réessayez.")}"; false }
                     }
+                    for (id in envoyees) bilans[id] = if (attendre(id, p.nom)) "à jour, en version ${p.nom}."
+                        else "toujours pas revenue en version ${p.nom}. Si elle a Android 11, confirmez sur son écran. Sinon, attendez quelques minutes : sa version s'affiche plus bas."
+                    val bon = bilans.values.count { it.startsWith("à jour") }
+                    val suite = Versions.plusRecente(p.nom, Installation.nom(this)) && bon > 0
+                    if (suite) Commun(this).suivie = true
+                    (if (bon == cameras.size) "Mise à jour terminée" else if (bon > 0) "Mise à jour partielle" else "Mise à jour non terminée") to
+                        cameras.joinToString("\n") { "${Reglages(this, it).nom} : ${bilans[it]}" } + if (!suite) "" else
+                            if (packageManager.canRequestPackageInstalls()) "\n\nAlertes se mettra à jour ensuite. Si une notification « Mise à jour prête » apparaît, touchez-la. Alertes se fermera quelques instants, puis une notification confirmera la nouvelle version."
+                            else "\n\nIl reste Alertes à mettre à jour : touchez le bouton plus bas."
                 }
             }.setNegativeButton("Annuler", null).show()
+    }
+
+    /** Attend que la camera reponde avec sa nouvelle version. */
+    private fun attendre(id: String, nom: String): Boolean {
+        val debut = SystemClock.elapsedRealtime()
+        while (true) {
+            val passe = SystemClock.elapsedRealtime() - debut
+            if (passe > ATTENTE_INSTALLATION) return false
+            Chantier.etape("Étape 3 sur 3 : « ${Reglages(this, id).nom} » s'installe et redémarre",
+                "Depuis ${passe / 1000} s. " + if (passe < 25_000) "Cela prend souvent moins d'une minute." else "Si la caméra a Android 11, confirmez sur son écran. Par Tor, son retour peut prendre plusieurs minutes.")
+            val v = try { liaisonAvec(id).version() } catch (_: Exception) { null }
+            if (v != null && !Versions.plusRecente(nom, v.nom)) return true
+            Thread.sleep(3_000)
+        }
     }
 
     private fun mettreAlertesAJour() {
@@ -564,9 +624,14 @@ class Ecran : Activity() {
         val p = Publication.connue(this)
         val publiee = p != null && (c == null || Versions.plusRecente(p.nom, c.second.nom))
         if (p == null && c == null) return
-        travailler("Téléchargement d'Alertes…") {
-            Installation.lancer(this, if (publiee) p!!.alertes() else liaisonAvec(c!!.first).telecharger(c.second))
-            "Installation d'Alertes en cours. Si Android demande une confirmation, ouvrez la notification."
+        val titre = "Étape 1 sur 2 : téléchargement d'Alertes"
+        travailler(titre) {
+            val apk = if (publiee) p!!.alertes(Chantier.mesurer(titre, p.taille.toLong())) else liaisonAvec(c!!.first).telecharger(c.second) { Chantier.mesurer(titre, it) }
+            Chantier.etape("Étape 2 sur 2 : installation d'Alertes", "Alertes va se fermer quelques instants.")
+            Commun(this).suivie = true
+            Installation.lancer(this, apk)
+            Thread.sleep(20_000)
+            "Installation confiée à Android" to "Si Android demande une confirmation, acceptez-la ou ouvrez la notification. Alertes se fermera, puis une notification confirmera la nouvelle version."
         }
     }
 

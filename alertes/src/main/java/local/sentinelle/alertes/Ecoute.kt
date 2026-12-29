@@ -172,7 +172,7 @@ class Ecoute : Service() {
                         thread(name = "publication") { try { Publication.surveiller(this@Ecoute) } catch (e: Exception) { Log.w(TAG, "GitHub injoignable : ${e.javaClass.simpleName}") } }
                     }
                     // Pas pendant que l'utilisateur regarde la camera : l'installation ferme l'application.
-                    if (aVerifier && !Vue.visible && SystemClock.elapsedRealtime() >= prochaineVersion) {
+                    if (aVerifier && !Vue.visible && !Chantier.actif && SystemClock.elapsedRealtime() >= prochaineVersion) {
                         aVerifier = !verifierVersion(liaison)
                         prochaineVersion = SystemClock.elapsedRealtime() + 1_800_000
                     }
@@ -364,6 +364,10 @@ class Ecoute : Service() {
 /** Relance l'ecoute au demarrage et environ toutes les dix minutes, meme en veille. */
 class Reveil : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
+        if (i.action == Intent.ACTION_MY_PACKAGE_REPLACED && Commun(c).suivie) {
+            Commun(c).suivie = false
+            Installation.avertir(c, "Alertes est à jour", "Version ${Installation.nom(c)} installée. Touchez pour ouvrir.", Intent(c, Ecran::class.java))
+        }
         if (Cameras.liste(c).all { Reglages(c, it).refuse }) return
         programmer(c)
         try { Ecoute.lancer(c) } catch (e: Exception) { Log.e("SentinelleAlertes", "Relance refusee", e) }

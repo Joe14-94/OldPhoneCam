@@ -62,6 +62,8 @@ interface Appareil {
     val alimentation: Pair<Int, Boolean>
     fun etatJson(): String
     fun image(face: Face): ByteArray?
+    /** Video en direct pour un spectateur, ou null si cette camera ne filme pas. */
+    fun direct(face: Face, son: Boolean): Direct?
     fun armer(actif: Boolean)
     fun tourner(face: Face)
     fun choisir(faces: List<Face>)
@@ -108,7 +110,9 @@ class Serveur(
     }
 
     class Reponse(val code: Int, val type: String, val corps: ByteArray = ByteArray(0),
-                  val fichier: File? = null, val entetes: List<String> = emptyList(), val debut: Long = 0)
+                  val fichier: File? = null, val entetes: List<String> = emptyList(), val debut: Long = 0,
+                  /** Envoi sans fin connue, reserve aux sessions. */
+                  val direct: Direct? = null)
 
     fun demarrer() {
         Thread({
@@ -163,7 +167,11 @@ class Serveur(
                 val connue = sessions.valide(r.jeton) || jumelages.valide(r.entetes["x-alertes"])
                 if (connue) reconnue(s)
                 fin = couper(s, if (connue) ENVOI_MAX else ANONYME_MAX)
-                try { envoyer(s, repondre(r), r.methode == "HEAD") } finally { fin?.cancel(false) }
+                try {
+                    val rep = repondre(r)
+                    if (rep.direct != null) { fin?.cancel(false); diffuser(s, rep.direct, r.jeton); return }
+                    envoyer(s, rep, r.methode == "HEAD")
+                } finally { fin?.cancel(false) }
             }
         } catch (_: RequeteInvalide) {
             try { envoyer(s, texte(400, "Requete invalide"), false) } catch (_: Exception) {}
@@ -364,6 +372,16 @@ class Serveur(
             r.chemin == "/api/connexions" -> json(journal.json())
             r.chemin == "/api/cle" -> Reponse(200, BINAIRE, coffre.clePriveeChiffree)
             r.chemin.startsWith("/api/image/") -> Face.entries.firstOrNull { r.chemin == "/api/image/${it.code}" }?.let(appareil::image)?.let { Reponse(200, "image/jpeg", it) } ?: texte(503, "Pas d'image")
+            // « /api/direct/arriere », ou « /api/direct/arriere/son ».
+            r.chemin.startsWith("/api/direct/") && r.methode == "GET" -> {
+                val m = r.chemin.removePrefix("/api/direct/").split('/')
+                val face = Face.entries.firstOrNull { it.code == m[0] }
+                if (face == null || m.size > 2 || m.size == 2 && m[1] != "son") return texte(404, "Introuvable")
+                if (spectateurs.incrementAndGet() > Direct.MAXIMUM) { spectateurs.decrementAndGet(); return texte(503, "Trop de spectateurs") }
+                val d = try { appareil.direct(face, m.size == 2) } catch (e: Exception) { null }
+                if (d == null) { spectateurs.decrementAndGet(); return texte(503, "Pas d'image") }
+                Reponse(200, BINAIRE, direct = d)
+            }
             // Reserve aux sessions, comme les autres images. « instance/numero ».
             r.chemin.startsWith("/api/miniature/") -> r.chemin.removePrefix("/api/miniature/").split('/')
                 .takeIf { it.size == 2 }?.let { alertes.image(it[0], it[1].toLongOrNull() ?: 0) }
@@ -442,21 +460,45 @@ class Serveur(
     private fun json(t: String, code: Int = 200) = Reponse(code, JSON, t.toByteArray())
     private fun texte(code: Int, t: String) = Reponse(code, "text/plain; charset=utf-8", t.toByteArray())
 
-    private fun envoyer(s: Socket, r: Reponse, sansCorps: Boolean) {
-        val taille = r.fichier?.length()?.minus(r.debut) ?: r.corps.size.toLong()
-        val tete = buildString {
-            append("HTTP/1.1 ${r.code} ${if (r.code < 400) "OK" else "Erreur"}\r\n")
-            append("Content-Type: ${r.type}\r\nContent-Length: $taille\r\n")
+    private val spectateurs = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Morceaux precedes de leur taille. Une taille nulle : la liaison est trop lente. La fermeture de la liaison marque la fin. */
+    private fun diffuser(s: Socket, d: Direct, jeton: String?) {
+        try {
+            val sortie = s.getOutputStream()
+            sortie.write(tete(200, BINAIRE, null, listOf("Connection: close")))
+            sortie.flush()
+            // Un telephone retire ne doit plus rien voir, meme si sa page est restee ouverte.
+            while (actif && sessions.valide(jeton)) {
+                val o = d.prendre(SILENCE_DIRECT) ?: break
+                // Spectateur parti sans prevenir : l'envoi resterait bloque.
+                val garde = couper(s, BLOCAGE_DIRECT)
+                try { sortie.write(taille(o.size) + o); sortie.flush() } finally { garde?.cancel(false) }
+            }
+            if (d.lent) { val garde = couper(s, BLOCAGE_DIRECT); try { sortie.write(taille(0)); sortie.flush() } finally { garde?.cancel(false) } }
+        } finally { d.fermer(); spectateurs.decrementAndGet() }
+    }
+
+    private fun taille(n: Int) = byteArrayOf((n ushr 24).toByte(), (n ushr 16).toByte(), (n ushr 8).toByte(), n.toByte())
+
+    /** [taille] : null si elle n'est pas connue. */
+    private fun tete(code: Int, type: String, taille: Long?, entetes: List<String>) =
+        buildString {
+            append("HTTP/1.1 $code ${if (code < 400) "OK" else "Erreur"}\r\n")
+            append("Content-Type: $type\r\n")
+            if (taille != null) append("Content-Length: $taille\r\n")
             append("Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n")
             append("X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n")
             append("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; ")
             append("img-src 'self' blob:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n")
-            r.entetes.forEach { append(it).append("\r\n") }
-            if (r.code == 400) append("Connection: close\r\n")
+            entetes.forEach { append(it).append("\r\n") }
+            if (code == 400) append("Connection: close\r\n")
             append("\r\n")
-        }
+        }.toByteArray()
+
+    private fun envoyer(s: Socket, r: Reponse, sansCorps: Boolean) {
         val sortie = s.getOutputStream()
-        val debut = tete.toByteArray()
+        val debut = tete(r.code, r.type, r.fichier?.length()?.minus(r.debut) ?: r.corps.size.toLong(), r.entetes)
         if (sansCorps) sortie.write(debut)
         else if (r.fichier != null) { sortie.write(debut); r.fichier.inputStream().use { it.channel.position(r.debut); it.copyTo(sortie, 65536) } }
         else sortie.write(debut + r.corps)
@@ -472,6 +514,9 @@ class Serveur(
         const val ANONYMES = 24
         private const val ANONYME_MAX = 300_000L
         private const val ENVOI_MAX = 3_600_000L
+        /** Direct sans aucune image pendant ce temps : la camera ne filme plus. */
+        private const val SILENCE_DIRECT = 8_000L
+        private const val BLOCAGE_DIRECT = 15_000L
         private const val TAILLE_VOIX = 64_000
         private const val TAILLE_MAJ = 30_000_000
 

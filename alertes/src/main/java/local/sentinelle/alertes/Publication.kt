@@ -7,7 +7,6 @@ import local.sentinelle.camera.coeur.Versions
 import local.sentinelle.camera.coeur.hex
 import local.sentinelle.commun.Installation
 import org.json.JSONObject
-import java.io.DataInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -16,25 +15,25 @@ import java.net.URL
  * Versions publiees sur GitHub. Ce telephone les cherche une fois par jour, sans rien envoyer sur la camera ni sur lui.
  * La camera est mise a jour en premier : elle contient la version d'Alertes qui va avec, et la lui transmet ensuite.
  */
-class Publication(val nom: String, private val url: String, private val sha256: String, private val taille: Int,
+class Publication(val nom: String, private val url: String, private val sha256: String, val taille: Int,
                   /** Ameliorations et corrections, ou un texte vide. */
                   val synthese: String) {
     private val texte get() = "$nom $url $sha256 $taille"
 
-    fun telecharger(): ByteArray {
+    fun telecharger(avance: (Long) -> Unit): ByteArray {
         val c = ouvrir(url)
         try {
             if (c.responseCode != 200) throw IOException("réponse ${c.responseCode}")
             val o = ByteArray(taille)
-            DataInputStream(c.inputStream).readFully(o)
+            Chantier.recevoir(c.inputStream, o, avance)
             if (Coffre.sha256(o).hex() != sha256) throw IOException("fichier altéré")
             return o
         } finally { c.disconnect() }
     }
 
     /** L'application Alertes de cette version : celle de la camera la contient. */
-    fun alertes(): ByteArray {
-        java.util.zip.ZipInputStream(telecharger().inputStream()).use { z ->
+    fun alertes(avance: (Long) -> Unit): ByteArray {
+        java.util.zip.ZipInputStream(telecharger(avance).inputStream()).use { z ->
             while (true) { val e = z.nextEntry ?: break; if (e.name == "assets/alertes.apk") return z.readBytes() }
         }
         throw IOException("Alertes est absente de cette version")

@@ -77,6 +77,7 @@ async function appel(chemin, corps, entetes, options) {
 
 function fermer(texte) {
   ouvert = false; cle = null; listeConnue = '';
+  for (const f of $('vues').children) arreterDirect(f);
   arreterVoix('');
   $('contenu').hidden = true; $('connexion').hidden = false; $('obtenir').hidden = !!window.Telechargement;
   fermerLecteur();
@@ -237,6 +238,7 @@ const NOMS = { arriere: 'Arrière', zoom: 'Arrière, zoom', avant: 'Avant' };
 function creerVue(face) {
   const f = document.createElement('figure'), d = document.createElement('div'), i = document.createElement('img'), plan = document.createElement('div'), z = document.createElement('button'), barre = document.createElement('div');
   const l = document.createElement('figcaption'), t = document.createElement('span'), b = document.createElement('button');
+  const v = document.createElement('video'), son = document.createElement('button'), info = document.createElement('p');
   f.dataset.face = face;
   d.className = 'cadre'; i.alt = `Image en direct, caméra ${NOMS[face].toLowerCase()}`;
   b.className = 'lien'; b.textContent = 'Tourner';
@@ -250,13 +252,20 @@ function creerVue(face) {
   q.setAttribute('aria-label', `Masquer les maisons voisines, caméra ${NOMS[face].toLowerCase()}`);
   q.addEventListener('click', () => modifierZones(f, face, true));
   plan.className = 'plan'; barre.className = 'actions';
-  plan.append(i); d.append(plan); barre.append(b, z, q); l.append(t, barre); f.append(d, l); $('vues').append(f);
+  v.muted = true; v.playsInline = true; v.setAttribute('aria-label', `Vidéo en direct, caméra ${NOMS[face].toLowerCase()}`);
+  son.className = 'lien son'; son.textContent = 'Écouter'; son.hidden = true; son.setAttribute('aria-pressed', 'false');
+  son.setAttribute('aria-label', `Écouter le son en direct, caméra ${NOMS[face].toLowerCase()}`);
+  son.addEventListener('click', () => ecouterDirect(f, son.getAttribute('aria-pressed') !== 'true'));
+  info.className = 'liaison'; info.setAttribute('role', 'status'); info.hidden = true;
+  plan.append(i, v); d.append(plan, info); barre.append(son, b, z, q); l.append(t, barre); f.append(d, l); $('vues').append(f);
   return f;
 }
 
 /** Quadrillage posé sur l'image et tourné avec elle : les cases restent dans le repère du capteur. */
 function modifierZones(f, face, masque = false) {
   if (f.querySelector('.grille')) return;
+  // Les cases sont placées sur la photo, plus haute que la vidéo.
+  arreterDirect(f);
   const COL = 16, LIG = 12, legende = f.querySelector('figcaption');
   const grille = document.createElement('div'), outils = document.createElement('div'), aide = document.createElement('p'), actions = document.createElement('div');
   grille.className = 'grille'; grille.setAttribute('role', 'group'); grille.setAttribute('aria-label', masque ? 'Parties de l\'image à masquer' : 'Zones de détection');
@@ -352,13 +361,16 @@ $('texteVideos').textContent = `${k.clips} · ${go(k.octets)} sur ${go(k.octetsM
   $('pastille').textContent = s.arme ? 'Armée' : 'Désarmée'; $('pastille').className = s.arme ? 'active' : '';
   $('vide').hidden = s.arme;
   const faces = s.arme ? s.cameras : [];
-  for (const f of [...$('vues').children]) if (!faces.some(c => c.face === f.dataset.face)) f.remove();
+  for (const f of [...$('vues').children]) if (!faces.some(c => c.face === f.dataset.face)) { arreterDirect(f); f.remove(); }
   for (const c of faces) {
     const f = [...$('vues').children].find(x => x.dataset.face === c.face) || creerVue(c.face);
     f.querySelector('.plan').className = 'plan r' + c.rotation;
     f.querySelector('.cadre').classList.toggle('vertical', c.rotation % 180 !== 0);
     const part = Math.round([...c.zones].filter(x => x === '1').length / c.zones.length * 100);
     f.querySelector('span').textContent = NOMS[c.face] + (c.etat === 'camera active' ? '' : ` : ${c.etat}`) + (part < 100 ? ` · zones ${part} %` : '') + ((c.voile || '').includes('1') ? ' · masque' : '');
+    const son = f.querySelector('.son');
+    son.hidden = !s.sonVideo || s.etatMicro !== 'actif' || !window.MediaSource;
+    if (son.hidden && son.getAttribute('aria-pressed') === 'true') ecouterDirect(f, false);
     f.dataset.zones = c.zones; f.dataset.voile = c.voile || '0'.repeat(192);
   }
   $('enregistrer').disabled = !s.arme;
@@ -391,9 +403,101 @@ async function boucleEtat() {
   }
 }
 
+/** Vidéo en direct de chaque caméra : liaison en cours, prochain essai, réserve de lecture en secondes. */
+const directs = new WeakMap();
+const etatDirect = f => { if (!directs.has(f)) directs.set(f, { arret: null, prochain: 0, attente: 60000, echecs: 0 }); return directs.get(f); };
+
+function arreterDirect(f) { const e = etatDirect(f); if (e.arret) { e.voulu = true; e.arret.abort(); } }
+
+function ecouterDirect(f, actif) {
+  for (const x of $('vues').children) {
+    const b = x.querySelector('.son'), oui = actif && x === f;
+    if ((b.getAttribute('aria-pressed') === 'true') === oui) continue;
+    b.setAttribute('aria-pressed', oui); b.textContent = oui ? 'Couper le son' : 'Écouter';
+    x.querySelector('video').muted = !oui;
+    // Le son n'est demandé à la caméra que s'il est écouté.
+    if (oui) { etatDirect(x).prochain = 0; arreterDirect(x); }
+  }
+}
+
+/** Remplace les photos par la vidéo tant que la liaison suit. Sinon les photos reviennent, et la vidéo est réessayée plus tard. */
+async function suivreDirect(f) {
+  const e = etatDirect(f), v = f.querySelector('video'), info = f.querySelector('.liaison'), Source = window.MediaSource;
+  if (e.arret || !Source || e.impossible || Date.now() < e.prochain) return;
+  const arret = e.arret = new AbortController(), depart = Date.now(), son = f.querySelector('.son').getAttribute('aria-pressed') === 'true';
+  let url = '', lent = false, marge = 0.7, calme = Date.now(), blocages = [];
+  e.voulu = false;
+  const joue = () => { f.classList.add('film'); info.hidden = true; f.querySelector('.cadre').classList.toggle('cine', v.videoWidth > v.videoHeight * 1.5); };
+  // Chaque arrêt augmente la réserve ; trop d'arrêts faute d'images : la liaison ne suit pas.
+  const bloque = () => {
+    if (!f.classList.contains('film') || v.seeking || Date.now() - calme < 1000) return;
+    calme = Date.now(); marge = Math.min(3, marge + 0.6);
+    // Des images attendent encore : c'est ce téléphone qui est occupé, pas la liaison.
+    const n = v.buffered.length;
+    if (!n || v.buffered.end(n - 1) - v.currentTime < 0.15) blocages = [...blocages.filter(t => calme - t < 20000), calme];
+  };
+  v.addEventListener('playing', joue); v.addEventListener('waiting', bloque);
+  try {
+    const garde = setTimeout(() => arret.abort(), 20000);
+    const r = await appel('/api/direct/' + f.dataset.face + (son ? '/son' : ''), undefined, {}, { signal: arret.signal }).finally(() => clearTimeout(garde));
+    if (!r.ok) throw new Error('direct indisponible');
+    const lire = decouper(r.body.getReader(), arret, 10000);
+    const morceau = async () => { const t = await lire(4); return t && lire(new DataView(t.buffer, t.byteOffset, 4).getUint32(0)); };
+    const tete = await morceau();
+    if (!tete) throw new Error('direct arrêté');
+    if (!tete.length) { lent = true; return; }
+    const genre = Video2.type(tete);
+    if (!Source.isTypeSupported(genre)) { e.impossible = true; return; }
+    const source = new Source(); url = URL.createObjectURL(source);
+    const ouverte = new Promise(ok => source.addEventListener('sourceopen', ok, { once: true }));
+    v.src = url; await ouverte;
+    const tampon = source.addSourceBuffer(genre);
+    const faire = action => new Promise((ok, refus) => {
+      const fin = () => { tampon.removeEventListener('updateend', fin); tampon.removeEventListener('error', ko); arret.signal.removeEventListener('abort', ko); ok(); };
+      const ko = () => refus(new Error('lecture impossible'));
+      tampon.addEventListener('updateend', fin); tampon.addEventListener('error', ko); arret.signal.addEventListener('abort', ko);
+      action();
+    });
+    await faire(() => tampon.appendBuffer(tete));
+    let meilleur = Infinity;
+    for (let o; (o = await morceau());) {
+      if (!o.length) { lent = true; return; }
+      await faire(() => tampon.appendBuffer(o));
+      const n = tampon.buffered.length;
+      if (!n) continue;
+      const fin = tampon.buffered.end(n - 1), debut = tampon.buffered.start(n - 1), retard = performance.now() / 1000 - fin;
+      meilleur = Math.min(meilleur, retard);
+      // La vidéo arrive de plus en plus tard : elle ne montrerait plus ce qui se passe.
+      if (retard - meilleur > 4 || blocages.length > 5) { lent = true; return; }
+      const reste = fin - v.currentTime;
+      // Sans arrêt depuis un moment, la réserve diminue : l'image se rapproche du direct.
+      if (marge > 0.7 && Date.now() - calme > 15000) { marge = Math.max(0.7, marge - 0.3); calme = Date.now(); }
+      if (v.currentTime < debut || reste > marge + 2.5) { calme = Date.now(); v.currentTime = Math.max(debut, fin - marge); }
+      else v.playbackRate = reste > marge + 0.4 ? 1.1 : reste < marge * 0.4 ? 0.95 : 1;
+      if (v.paused) v.play().catch(() => {});
+      if (v.currentTime - tampon.buffered.start(0) > 20) await faire(() => tampon.remove(0, v.currentTime - 8));
+      if (Date.now() - depart > 60000) { e.attente = 60000; e.echecs = 0; }
+    }
+  } catch { /* la suite est décidée ci-dessous */ } finally {
+    arret.abort();
+    v.removeEventListener('playing', joue); v.removeEventListener('waiting', bloque);
+    f.classList.remove('film'); f.querySelector('.cadre').classList.remove('cine');
+    v.removeAttribute('src'); v.load(); if (url) URL.revokeObjectURL(url);
+    if (e.voulu) e.prochain = 0;
+    else if (lent || ++e.echecs > 3) {
+      e.prochain = Date.now() + e.attente; e.attente = Math.min(480000, e.attente * 2);
+      if (lent) { info.textContent = 'Liaison lente : photos successives'; info.hidden = false; }
+    } else e.prochain = Date.now() + 2000;
+    if (son && lent) ecouterDirect(f, false);
+    e.arret = null;
+  }
+}
+
 async function boucleDirect() {
   while (ouvert) {
-    if (!document.hidden && !$('page-direct').hidden) await Promise.all([...$('vues').children].map(async f => {
+    const visible = !document.hidden && !$('page-direct').hidden;
+    for (const f of $('vues').children) if (!visible) arreterDirect(f); else if (!f.querySelector('.grille')) suivreDirect(f);
+    if (visible) await Promise.all([...$('vues').children].filter(f => !f.classList.contains('film')).map(async f => {
       try {
         const r = await appel('/api/image/' + f.dataset.face);
         if (!r.ok) return;
@@ -1008,29 +1112,34 @@ $('sortirPlein').addEventListener('click', () => document.exitFullscreen());
 const ENTIERE = 'Ce téléphone ne lit pas les vidéos au fil de l\'eau : elle doit arriver entière.';
 const INTERROMPU = 'La fin manque : l\'enregistrement a été interrompu.';
 
+/** Découpe un flux en paquets de la taille demandée ; null s'il s'arrête avant. Coupe la liaison si rien n'arrive pendant [delai]. */
+function decouper(l, arret, delai, avance = () => {}) {
+  let reste = new Uint8Array(0);
+  return async n => {
+    const recus = [reste]; let t = reste.length;
+    while (t < n) {
+      const garde = setTimeout(() => arret.abort(), delai);
+      const { done, value } = await l.read().finally(() => clearTimeout(garde));
+      if (done) return null;
+      recus.push(value); t += value.length; avance(value.length);
+    }
+    const o = recus.length > 1 ? Video2.joindre(recus) : reste;
+    reste = o.subarray(n);
+    return o.subarray(0, n);
+  };
+}
+
 /** Lit les octets d'une vidéo à partir de [debut], par quantités demandées. Une liaison figée est coupée. */
 async function suivreOctets(id, debut, arret, avance) {
-  let garde = setTimeout(() => arret.abort(), 60000), reste = new Uint8Array(0);
+  const garde = setTimeout(() => arret.abort(), 60000);
   const r = await appel('/api/clip/' + id, undefined, debut ? { Range: `bytes=${debut}-` } : {}, { signal: arret.signal }).catch(e => { clearTimeout(garde); throw e; });
   if (!r.ok || debut && r.status !== 206) { clearTimeout(garde); arret.abort(); throw Object.assign(new Error('clip indisponible'), { definitif: true }); }
-  const total = r.status === 206 ? +r.headers.get('Content-Range').split('/')[1] : +r.headers.get('Content-Length'), l = r.body.getReader();
+  const total = r.status === 206 ? +r.headers.get('Content-Range').split('/')[1] : +r.headers.get('Content-Length'), lire = decouper(r.body.getReader(), arret, 30000, n => avance(n, total));
+  clearTimeout(garde);
   return {
     total,
-    fermer: () => { clearTimeout(garde); arret.abort(); },
-    /** Rend null si le fichier s'arrête avant. */
-    async lire(n) {
-      const l2 = [reste]; let t = reste.length;
-      while (t < n) {
-        clearTimeout(garde); garde = setTimeout(() => arret.abort(), 30000);
-        const { done, value } = await l.read();
-        clearTimeout(garde);
-        if (done) return null;
-        l2.push(value); t += value.length; avance(value.length, total);
-      }
-      const o = l2.length > 1 ? Video2.joindre(l2) : reste;
-      reste = o.subarray(n);
-      return o.subarray(0, n);
-    },
+    fermer: () => arret.abort(),
+    lire,
   };
 }
 
@@ -1326,6 +1435,8 @@ function arreterVoix(texte) {
 
 $('parler').addEventListener('click', async () => {
   if (direct) { arreterVoix('Micro coupé.'); return; }
+  // Le son de la caméra repartirait vers elle par ce micro.
+  ecouterDirect(null, false);
   if (!navigator.mediaDevices) { $('voix').textContent = 'Ce navigateur ne donne pas accès au micro.'; return; }
   $('parler').disabled = true;
   let flux = null;
@@ -1362,5 +1473,5 @@ $('parler').addEventListener('click', async () => {
   } catch (e) { flux?.getTracks().forEach(p => p.stop()); arreterVoix(e.name === 'NotAllowedError' ? 'Micro refusé : autorisez-le pour parler.' : 'Micro indisponible.'); }
   finally { $('parler').disabled = false; }
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden && direct) arreterVoix('Micro coupé.'); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && direct) arreterVoix('Micro coupé.'); if (document.hidden) for (const f of $('vues').children) arreterDirect(f); });
 reprendre();

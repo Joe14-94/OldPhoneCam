@@ -1,5 +1,15 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.25.0
+
+Le direct en vidéo demande une caméra en 0.25.0. Le suivi des mises à jour demande Alertes en 0.25.0.
+
+### Améliorations
+
+- **Direct fluide :** le direct est une vraie vidéo, avec environ une seconde de retard. Si la liaison ne suit pas, les photos reviennent et la vidéo est réessayée plus tard.
+- **Son du direct :** bouton « Écouter » sous l'image, si le son des vidéos est activé sur la caméra.
+- **Suivi des mises à jour :** une barre montre le téléchargement, l'envoi à la caméra, puis l'attente de son redémarrage. Le résultat reste affiché.
+
 ## 0.24.1
 
 ### Améliorations

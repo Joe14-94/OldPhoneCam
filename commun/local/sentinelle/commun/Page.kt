@@ -16,6 +16,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 
@@ -83,11 +84,18 @@ class Page(private val a: Activity) {
     }
 
     /** Ouvre un bloc : tout ce qui suit s'y range, jusqu'au bloc suivant. */
-    fun carte(titre: String? = null) {
+    fun carte(titre: String? = null): View {
         cible = colonne
         cible = poser(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; background = forme("carte", 22); setPadding(dp(20), dp(18), dp(20), dp(20)) }, 12)
         if (titre != null) poser(brut(titre, 17f, "texte", true).apply { isAccessibilityHeading = true })
+        return cible
     }
+
+    /** Barre d'avancement, de 0 a 100. */
+    fun avancement() = poser(ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max = 100; minimumHeight = dp(12)
+        progressTintList = ColorStateList.valueOf(couleur("action")); indeterminateTintList = progressTintList; progressBackgroundTintList = progressTintList
+    }, 10)
 
     private fun brut(t: String, taille: Float, teinte: String, gras: Boolean = false) = TextView(a).apply {
         text = t; textSize = taille; setTextColor(couleur(teinte)); setLineSpacing(0f, 1.12f)

@@ -57,6 +57,7 @@ import local.sentinelle.camera.coeur.Clips
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Coin
 import local.sentinelle.camera.coeur.Detecteur
+import local.sentinelle.camera.coeur.Direct
 import local.sentinelle.camera.coeur.Durees
 import local.sentinelle.camera.coeur.Face
 import local.sentinelle.camera.coeur.Fragments
@@ -101,6 +102,45 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         @Volatile var perdue = false
     }
 
+    /** Quelqu'un qui regarde en direct. Il recoit la video deja encodee, donc avec les memes masques que les enregistrements. Fil « camera ». */
+    private inner class Spectateur(val flux: Direct, val son: Boolean) {
+        private var mp4: Fragments? = null
+        private var avecSon = false
+        private var debutUs = -1L
+        private var ecartUs = 0L
+        private var sonUs = 0L
+        private var images = ArrayList<Morceau>()
+
+        /** Faux si plus personne ne regarde. */
+        fun suivre(m: Morceau): Boolean {
+            if (debutUs < 0) {
+                if (!m.cle) return !flux.ferme
+                debutUs = m.tempsUs; ecartUs = decalage(m.tempsUs); sonUs = m.tempsUs - ecartUs
+            }
+            // L'encodeur ne doit jamais remonter le temps.
+            if (images.isNotEmpty() && m.tempsUs <= images.last().tempsUs) return !flux.ferme
+            if (images.size >= IMAGES_DIRECT && !envoyer(m.tempsUs)) return false
+            images.add(m)
+            return !flux.ferme
+        }
+
+        private fun envoyer(finUs: Long): Boolean {
+            val debutSon = debutUs - ecartUs
+            val m = mp4 ?: run {
+                val f = format ?: return false
+                val piste = if (son) micro.piste(System.nanoTime() / 1000 - 3_000_000, System.nanoTime() / 1000) else null
+                avecSon = piste != null
+                // Sans rotation : la page tourne l'image elle-meme, comme les photos.
+                Fragments(Fragments.Video(taille.l, taille.h, 0, donnees(f, "csd-0"), donnees(f, "csd-1")), piste).also { mp4 = it; if (!flux.donner(it.entete())) return false }
+            }
+            val sons = if (avecSon) sonsDe(sonUs, debutSon, finUs - ecartUs) else emptyList()
+            if (sons.isNotEmpty()) sonUs = debutSon + sons.last().tempsUs + 10_000
+            val l = images
+            images = ArrayList()
+            return flux.donner(m.fragment(l.map { Fragments.Image(it.octets, it.tempsUs - debutUs, it.cle) }, sons, finUs - debutUs))
+        }
+    }
+
     private val gestion = contexte.getSystemService(CameraManager::class.java)
     private val fil = HandlerThread("camera-${face.code}").apply { start() }
     private val h = Handler(fil.looper)
@@ -124,6 +164,9 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private var bascule = false
     private val avant = ArrayDeque<Morceau>()
     private var clip: EnCours? = null
+    /** Images depuis la derniere image complete : un spectateur qui arrive voit tout de suite quelque chose. */
+    private val recentes = ArrayList<Morceau>()
+    private val spectateurs = ArrayList<Spectateur>()
     private var derniereCleUs = 0L
     private var idClip = ""
     private var debutClip = 0L
@@ -207,6 +250,30 @@ class Camera(private val contexte: Context, private val face: Face, private val 
 
     /** Clip d'essai, sans alerte. */
     fun essayer() = h.post { if (session != null) evenement(SystemClock.elapsedRealtime(), Cause.DEMANDE, signaler = false) }
+
+    /** Video en direct. Elle se ferme aussitot si la camera ne filme pas. */
+    fun regarder(son: Boolean): Direct {
+        val d = Direct()
+        val pris = h.post {
+            if (session == null) { d.fermer(); return@post }
+            val s = Spectateur(d, son)
+            if (recentes.all(s::suivre)) spectateurs.add(s) else d.fermer()
+        }
+        if (!pris) d.fermer()
+        return d
+    }
+
+    /** Une image de plus pour ceux qui regardent. */
+    private fun montrer(m: Morceau) {
+        // Un encodeur qui ne rend plus d'image complete ne doit pas remplir la memoire.
+        if (m.cle || recentes.size >= 60) recentes.clear()
+        if (m.cle || recentes.isNotEmpty()) recentes.add(m)
+        if (spectateurs.isNotEmpty()) spectateurs.removeAll { s ->
+            val suit = try { s.suivre(m) } catch (e: Exception) { Log.w(TAG, "Direct interrompu", e); false }
+            if (!suit) s.flux.fermer()
+            !suit
+        }
+    }
 
     fun jpeg(): ByteArray? {
         val copie = synchronized(verrouImage) { nv21?.copyOf() } ?: return null
@@ -393,6 +460,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             derniereCleUs = m.tempsUs
             try { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } catch (e: Exception) { Log.w(TAG, "Image complete refusee", e) }
         }
+        montrer(m)
         val c = clip
         if (c != null) {
             suivre(c, m)
@@ -616,8 +684,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val mp4 = c.mp4 ?: Fragments(Fragments.Video(taille.l, taille.h, c.angle, donnees(f, "csd-0"), donnees(f, "csd-1")),
             micro.piste(debutSon, System.nanoTime() / 1000).also { c.avecSon = it != null }).also { c.mp4 = it }
         // Un son arrive en retard part avec le fragment suivant.
-        val son = if (c.avecSon) micro.extraire(c.sonUs, finUs - c.decalage) else emptyList()
-        val sons = if (c.avecSon) Fragments.combler(son.map { Fragments.Image(it.octets, it.tempsUs - debutSon, true) }, c.sonUs - debutSon, finUs - c.debutUs, Micro.FREQUENCE) else emptyList()
+        val sons = if (c.avecSon) sonsDe(c.sonUs, debutSon, finUs - c.decalage) else emptyList()
         // Une trame dure 21 ms : la suivante est acceptee des la moitie, car l'horloge du micro peut etre recalee.
         if (sons.isNotEmpty()) c.sonUs = debutSon + sons.last().tempsUs + 10_000
         val poids = images.sumOf { it.octets.size.toLong() }
@@ -635,6 +702,10 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             } catch (e: Throwable) { perdre(c, "ecriture impossible", e) } finally { enAttente.addAndGet(-poids) }
         }
     }
+
+    /** Son de [depuisUs] a [finUs], sans trou, date a partir de [debutUs]. Horloge System.nanoTime(). */
+    private fun sonsDe(depuisUs: Long, debutUs: Long, finUs: Long) =
+        Fragments.combler(micro.extraire(depuisUs, finUs).map { Fragments.Image(it.octets, it.tempsUs - debutUs, true) }, depuisUs - debutUs, finUs - debutUs, Micro.FREQUENCE)
 
     private fun donnees(f: MediaFormat, nom: String) = f.getByteBuffer(nom)!!.duplicate().let { b -> ByteArray(b.remaining()).also { b.get(it) } }
 
@@ -702,6 +773,8 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private fun fermer(raison: String) {
         etat = raison
         ouverture++
+        spectateurs.forEach { it.flux.fermer() }
+        spectateurs.clear(); recentes.clear()
         try { session?.close() } catch (_: Exception) {}
         try { appareil?.close() } catch (_: Exception) {}
         incrustation?.fermer()
@@ -778,6 +851,8 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         private const val DEBUT_US = 4_000_000L
         private const val CLE_MAX_US = 1_100_000L
         private const val FRAGMENT_MAX_US = 3_000_000L
+        /** Images par envoi en direct : moins d'un tiers de seconde d'attente. */
+        private const val IMAGES_DIRECT = 4
         private const val OUVERTURE = "ouverture"
         private const val L_VUE = 640
         private const val H_VUE = 480

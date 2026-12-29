@@ -113,6 +113,9 @@ class Commun(c: Context) {
     var chercheeLe: Long get() = p.getLong("chercheeLe", 0); set(v) { p.edit().putLong("chercheeLe", v).apply() }
     var annoncee: String? get() = p.getString("annoncee", null); set(v) { p.edit().putString("annoncee", v).apply() }
 
+    /** L'utilisateur suit une mise a jour : Alertes lui dira quand elle-meme aura change de version. */
+    var suivie: Boolean get() = p.getBoolean("suivie", false); set(v) { p.edit().putBoolean("suivie", v).commit() }
+
     var securiteLue: Boolean get() = p.getBoolean("securiteLue", false); set(v) { p.edit().putBoolean("securiteLue", v).apply() }
 }
 
@@ -253,12 +256,12 @@ class Liaison(private val adresse: String, private val empreinte: String?) {
         demander(chemin, corps?.toByteArray(), entetes, attenteMs)
 
     /** Envoie une nouvelle version a la camera. Rend le refus, ou null si l'installation commence. */
-    fun mettreAJour(apk: ByteArray, jeton: String): String? {
-        val r = demander("/api/maj", apk, mapOf("Cookie" to "sentinelle=$jeton"), 300_000)
+    fun mettreAJour(apk: ByteArray, jeton: String, avance: (Long) -> Unit): String? {
+        val r = demander("/api/maj", apk, mapOf("Cookie" to "sentinelle=$jeton"), 300_000, avance)
         return when (r.code) { 200 -> null; 401 -> "la caméra ne reconnaît plus ce téléphone"; else -> r.texte.take(200) }
     }
 
-    private fun demander(chemin: String, corps: ByteArray?, entetes: Map<String, String>, attenteMs: Int): Reponse {
+    private fun demander(chemin: String, corps: ByteArray?, entetes: Map<String, String>, attenteMs: Int, avance: (Long) -> Unit = {}): Reponse {
         val c = URL("https://$adresse$chemin").openConnection() as HttpsURLConnection
         c.sslSocketFactory = fabrique
         // Le nom n'est pas compare : l'empreinte exacte du certificat l'est deja.
@@ -274,7 +277,7 @@ class Liaison(private val adresse: String, private val empreinte: String?) {
                 c.requestMethod = "POST"; c.doOutput = true
                 c.setRequestProperty("X-Sentinelle", "1")
                 c.setFixedLengthStreamingMode(corps.size)
-                c.outputStream.use { it.write(corps) }
+                c.outputStream.use { Chantier.envoyer(corps, it, avance) }
             }
             val code = c.responseCode
             val flux = if (code < 400) c.inputStream else c.errorStream
@@ -308,7 +311,8 @@ class Liaison(private val adresse: String, private val empreinte: String?) {
         return JSONObject(r.texte).let { Version(it.getLong("code"), it.getString("nom"), it.getString("sha256")) }
     }
 
-    fun telecharger(v: Version): ByteArray {
+    /** [avance] recoit la taille totale, puis rend ce qui note l'avancement. */
+    fun telecharger(v: Version, avance: (Long) -> (Long) -> Unit = { {} }): ByteArray {
         val c = URL("https://$adresse/alertes.apk").openConnection() as HttpsURLConnection
         c.sslSocketFactory = fabrique
         c.hostnameVerifier = SANS_NOM
@@ -319,7 +323,7 @@ class Liaison(private val adresse: String, private val empreinte: String?) {
             val taille = c.contentLength
             if (c.responseCode != 200 || taille !in 1..30_000_000) throw IOException("fichier indisponible")
             val octets = ByteArray(taille)
-            java.io.DataInputStream(c.inputStream).readFully(octets)
+            Chantier.recevoir(c.inputStream, octets, avance(taille.toLong()))
             if (Coffre.sha256(octets).hex() != v.sha256) throw IOException("fichier altéré")
             return octets
         } finally { c.disconnect() }

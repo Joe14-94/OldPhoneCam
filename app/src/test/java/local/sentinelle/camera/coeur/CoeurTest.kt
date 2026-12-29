@@ -667,6 +667,8 @@ class ServeurTest {
         override fun choisir(faces: List<Face>) { this.faces = faces }
         override fun image(face: Face) = if (arme && face in faces) photo else null
         override fun armer(actif: Boolean) { arme = actif }
+        @Volatile var directs = java.util.concurrent.CopyOnWriteArrayList<Direct>(); @Volatile var avecSon = false
+        override fun direct(face: Face, son: Boolean) = if (arme && face in faces) Direct(1000).also { avecSon = son; directs.add(it) } else null
         @Volatile var demandes = 0
         override fun enregistrer() { demandes++; alertes?.ajouter(Alertes.MOUVEMENT) }
         override fun tourner(face: Face) { angle = (angle + 90) % 360 }
@@ -700,10 +702,60 @@ class ServeurTest {
     }
     @Test fun `rien de sensible sans session`() = avecServeur { p, _, a ->
         assertTrue(get(p, "/").startsWith("HTTP/1.1 200"))
-        for (u in listOf("/api/etat", "/api/cle", "/api/image/avant", "/api/clips", "/api/clip/$ID", "/api/mini/$ID", "/api/miniature/x/1", "/inconnu"))
+        for (u in listOf("/api/etat", "/api/cle", "/api/image/avant", "/api/clips", "/api/clip/$ID", "/api/mini/$ID", "/api/miniature/x/1", "/api/direct/arriere", "/inconnu"))
             assertTrue(u, get(p, u, "sentinelle=${"0".repeat(64)}").startsWith("HTTP/1.1 401"))
         assertTrue(post(p, "/api/desarmer").startsWith("HTTP/1.1 401"))
         assertTrue(a.arme)
+    }
+
+    /** Lit un direct ouvert : entete HTTP, puis paquets precedes de leur taille. */
+    private fun regarder(p: Int, cookie: String, chemin: String = "arriere", action: (java.io.DataInputStream) -> Unit) = Socket(InetAddress.getLoopbackAddress(), p).use { s ->
+        s.soTimeout = 5000
+        s.getOutputStream().write("GET /api/direct/$chemin HTTP/1.1\r\nCookie: $cookie\r\n\r\n".toByteArray())
+        val e = java.io.DataInputStream(s.getInputStream().buffered())
+        val t = StringBuilder(); while (!t.endsWith("\r\n\r\n")) t.append(e.read().toChar())
+        assertTrue(t.toString(), t.startsWith("HTTP/1.1 200")); assertFalse("Content-Length" in t); assertTrue("Connection: close" in t)
+        action(e)
+    }
+    private fun paquet(e: java.io.DataInputStream) = String(ByteArray(e.readInt()).also(e::readFully))
+
+    @Test fun `le direct est envoye au fil de l'eau, et s'arrete si la liaison traine ou si le telephone est retire`() = avecServeur { p, c, a ->
+        val cookie = post(p, "/api/connexion", Coffre.deriver(PHRASE, c.sel, c.iterations).copyOfRange(32, 64).hex()).lines().first { it.startsWith("Set-Cookie") }.substringAfter(": ").substringBefore(';')
+        fun dernier(): Direct { val n = System.nanoTime(); while (a.directs.isEmpty()) { check(System.nanoTime() - n < 5e9); Thread.sleep(5) }; return a.directs.removeAt(0) }
+        for (x in listOf("inconnu", "arriere/x", "arriere/son/x")) assertTrue(x, get(p, "/api/direct/$x", cookie).startsWith("HTTP/1.1 404"))
+        assertTrue(get(p, "/api/direct/avant", cookie).startsWith("HTTP/1.1 503"))
+        regarder(p, cookie, "arriere/son") { e ->
+            val d = dernier(); assertTrue(a.avecSon)
+            d.donner("entete".toByteArray()); assertEquals("entete", paquet(e))
+            d.donner("image".toByteArray()); assertEquals("image", paquet(e))
+            // La camera s'arrete : simple fin, sans accuser la liaison.
+            d.fermer(); assertEquals(-1, e.read())
+        }
+        regarder(p, cookie) { e ->
+            val d = dernier(); assertFalse(a.avecSon)
+            assertFalse(d.donner(ByteArray(2000))); assertTrue(d.lent)
+            assertEquals(0, e.readInt()); assertEquals(-1, e.read())
+        }
+        // Plus de quatre spectateurs : refus, puis une place se libere.
+        val l = List(Direct.MAXIMUM) { Socket(InetAddress.getLoopbackAddress(), p).also { it.getOutputStream().write("GET /api/direct/arriere HTTP/1.1\r\nCookie: $cookie\r\n\r\n".toByteArray()) } }
+        val d = List(l.size) { dernier() }
+        assertTrue(get(p, "/api/direct/arriere", cookie).startsWith("HTTP/1.1 503"))
+        d.forEach { it.fermer() }; l.forEach { it.getInputStream().readBytes(); it.close() }
+        regarder(p, cookie) { e ->
+            val x = dernier()
+            post(p, "/api/deconnexion", "", "X-Sentinelle: 1\r\nCookie: $cookie")
+            x.donner("a".toByteArray()); x.donner("b".toByteArray())
+            // Au plus un paquet deja en route au moment du retrait.
+            assertTrue(e.readBytes().size <= 5); assertTrue(x.ferme)
+        }
+    }
+
+    @Test fun `un direct sans image rend la main`() {
+        val d = Direct(10)
+        assertEquals(null, d.prendre(30))
+        assertTrue(d.donner(ByteArray(6))); assertTrue(d.donner(ByteArray(4)))
+        assertEquals(6, d.prendre(0)!!.size); assertTrue(d.donner(ByteArray(6)))
+        assertFalse(d.donner(ByteArray(1))); assertTrue(d.lent); assertEquals(null, d.prendre(1000)); assertFalse(d.donner(ByteArray(1)))
     }
 
     @Test fun `archiver protege un clip, et les reglages inconnus sont refuses`() = avecServeur { p, c, a ->

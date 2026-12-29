@@ -327,6 +327,7 @@ class Veille : Service(), Appareil {
 
     override fun enregistrer() = cameras.values.forEach { it.declencher() }
     override fun image(face: Face) = cameras[face]?.jpeg()
+    override fun direct(face: Face, son: Boolean) = cameras[face]?.regarder(son)
 
     override fun etatJson(): String {
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
