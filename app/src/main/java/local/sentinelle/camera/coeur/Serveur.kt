@@ -229,9 +229,9 @@ class Serveur(
         } else if (r.methode != "GET" && r.methode != "HEAD") return texte(405, "Methode refusee")
 
         when (r.chemin) {
-            "/" -> return fichierWeb("index.html", "text/html; charset=utf-8")
-            "/app.js" -> return fichierWeb("app.js", "text/javascript; charset=utf-8")
-            "/style.css" -> return fichierWeb("style.css", "text/css; charset=utf-8")
+            "/" -> return fichierWeb(r, "index.html", "text/html; charset=utf-8")
+            "/app.js" -> return fichierWeb(r, "app.js", "text/javascript; charset=utf-8")
+            "/style.css" -> return fichierWeb(r, "style.css", "text/css; charset=utf-8")
             "/api/parametres" -> return json("""{"sel":"${coffre.sel.hex()}","iterations":${coffre.iterations}}""")
             // Sans session : il faut pouvoir installer l'application avant de se connecter. Elle ne contient aucun secret.
             "/alertes.apk" -> return appareil.alertesEmbarquee()?.let {
@@ -425,7 +425,16 @@ class Serveur(
         return if (attente > 0) json("""{"attente":${attente / 1000 + 1}}""", 429) else json("{}", 401)
     }
 
-    private fun fichierWeb(nom: String, type: String) = page(nom)?.let { Reponse(200, type, it) } ?: texte(404, "Introuvable")
+    /** Pages compressees une fois pour toutes : elles pesent trois fois moins, ce qui compte par Tor. */
+    private val compressees = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    private fun fichierWeb(r: Requete, nom: String, type: String): Reponse {
+        if (r.entetes["accept-encoding"]?.split(',')?.any { it.trim() == "gzip" } != true) return page(nom)?.let { Reponse(200, type, it) } ?: texte(404, "Introuvable")
+        val o = compressees[nom] ?: page(nom)?.let { p ->
+            java.io.ByteArrayOutputStream().also { s -> java.util.zip.GZIPOutputStream(s).use { it.write(p) } }.toByteArray().also { compressees[nom] = it }
+        } ?: return texte(404, "Introuvable")
+        return Reponse(200, type, o, entetes = listOf("Content-Encoding: gzip"))
+    }
     private fun json(t: String, code: Int = 200) = Reponse(code, JSON, t.toByteArray())
     private fun texte(code: Int, t: String) = Reponse(code, "text/plain; charset=utf-8", t.toByteArray())
 

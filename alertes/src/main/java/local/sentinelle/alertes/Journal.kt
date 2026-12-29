@@ -91,6 +91,7 @@ class Journal : Activity() {
         if (camera !in connues) camera = null
         val vues = toutes.filter { (camera == null || it.camera == camera) && famille.garde(it.recu) }
         page.vider()
+        page.barre(Onglet.BARRE, Onglet.HISTORIQUE.ordinal, ::aller)
         page.entete("Historique", "Gardé ${Historique.JOURS} jours, chiffré sur ce téléphone")
         page.carte()
         page.choix("Afficher", Famille.entries.map { it.nom }, famille.ordinal) { famille = Famille.entries[it]; recommencer() }
@@ -109,14 +110,18 @@ class Journal : Activity() {
         }
         if (vues.size > montrees) { page.carte(); page.second("Afficher les ${minOf(LOT, vues.size - montrees)} suivantes") { montrees += LOT; dessiner() } }
 
-        page.carte()
-        page.principal("Retour") { finish() }
+        if (toutes.isNotEmpty()) page.carte()
         if (toutes.isNotEmpty()) page.discret("Effacer l'historique", danger = true) {
             AlertDialog.Builder(this).setTitle("Effacer l'historique ?")
                 .setMessage("Les alertes et leurs photos sont effacées de ce téléphone, pour toutes les caméras. Les vidéos restent sur les caméras.")
                 .setPositiveButton("Effacer") { _, _ -> fil.execute { connues.forEach { Historiques.de(this, it).effacer() }; runOnUiThread { if (!isDestroyed) lire() } } }
                 .setNegativeButton("Annuler", null).show()
         }
+    }
+
+    private fun aller(n: Int) {
+        if (n == Onglet.HISTORIQUE.ordinal) { page.haut(); return }
+        startActivity(Intent(this, Ecran::class.java).putExtra(ONGLET, n)); finish()
     }
 
     private fun recommencer() { montrees = LOT; page.haut(); dessiner() }

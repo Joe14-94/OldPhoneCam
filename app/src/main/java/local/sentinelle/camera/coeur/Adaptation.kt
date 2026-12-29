@@ -65,16 +65,18 @@ object Adaptation {
             for (x in 0 until l) s[r * l + x] = y.octets.get(ligne + (c.x + x * c.l / l) * y.pas)
         }
         var o = l * h
+        // Une ligne entiere d'un coup : lire le tampon d'Android point par point est lent.
+        val lu = ByteArray((t.l / 2 - 1) * u.pas + 1); val lv = ByteArray((t.l / 2 - 1) * v.pas + 1)
+        val places = IntArray(l / 2) { c.x / 2 + it * (c.l / 2) / (l / 2) }
         for (r in 0 until h / 2) {
             val sr = c.y / 2 + r * (c.h / 2) / (h / 2)
-            for (x in 0 until l / 2) {
-                val sx = c.x / 2 + x * (c.l / 2) / (l / 2)
-                s[o++] = v.octets.get(sr * v.ligne + sx * v.pas)
-                s[o++] = u.octets.get(sr * u.ligne + sx * u.pas)
-            }
+            ligne(u, sr, lu); ligne(v, sr, lv)
+            for (sx in places) { s[o++] = lv[sx * v.pas]; s[o++] = lu[sx * u.pas] }
         }
         return s
     }
+
+    private fun ligne(p: Plan, n: Int, sortie: ByteArray) { p.octets.position(n * p.ligne); p.octets.get(sortie, 0, minOf(sortie.size, p.octets.remaining())) }
 }
 
 /**
@@ -118,6 +120,7 @@ class Chaleur {
     fun cameras(choisies: List<Face>) = if (palier == 2) choisies.take(1) else choisies
 
     /** Millisecondes entre deux recherches ; sous 3 s, un passage peu net peut encore etre confirme par une seconde image. */
-    fun pas(debut: Boolean, dureeMs: Long): Long = if (palier == 0) (if (debut) 400L else maxOf(1_500L, 2 * dureeMs))
-        else maxOf(if (debut) 1_000L else 2_800L, 3 * dureeMs)
+    /** [acquis] : une personne est deja reconnue dans ce clip, il ne reste qu'a suivre sa place. */
+    fun pas(debut: Boolean, dureeMs: Long, acquis: Boolean = false): Long = if (palier == 0) (if (debut) 400L else maxOf(if (acquis) 2_800L else 1_500L, 2 * dureeMs))
+        else maxOf(if (debut) 1_000L else if (acquis) 4_000L else 2_800L, 3 * dureeMs)
 }

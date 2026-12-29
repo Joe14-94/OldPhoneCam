@@ -263,12 +263,16 @@ class Detecteur(
         private fun reduire(y: ByteArray, largeur: Int, hauteur: Int, colonnes: Int, lignes: Int, pas: Int): FloatArray {
             val somme = IntArray(colonnes * lignes)
             val nombre = IntArray(colonnes * lignes)
+            // Colonne de chaque point, calculee une fois : une division par point couterait plus que la lecture.
+            val places = IntArray((largeur + pas - 1) / pas) { it * pas * colonnes / largeur }
             for (l in 0 until hauteur step pas) {
                 val ligne = l * lignes / hauteur * colonnes
-                for (c in 0 until largeur step pas) {
-                    val i = ligne + c * colonnes / largeur
-                    somme[i] += y[l * largeur + c].toInt() and 0xff
+                var p = l * largeur
+                for (c in places) {
+                    val i = ligne + c
+                    somme[i] += y[p].toInt() and 0xff
                     nombre[i]++
+                    p += pas
                 }
             }
             return FloatArray(somme.size) { somme[it].toFloat() / maxOf(1, nombre[it]) }

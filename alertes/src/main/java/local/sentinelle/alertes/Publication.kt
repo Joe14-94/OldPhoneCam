@@ -32,7 +32,17 @@ class Publication(val nom: String, private val url: String, private val sha256: 
         } finally { c.disconnect() }
     }
 
+    /** L'application Alertes de cette version : celle de la camera la contient. */
+    fun alertes(): ByteArray {
+        java.util.zip.ZipInputStream(telecharger().inputStream()).use { z ->
+            while (true) { val e = z.nextEntry ?: break; if (e.name == "assets/alertes.apk") return z.readBytes() }
+        }
+        throw IOException("Alertes est absente de cette version")
+    }
+
     companion object {
+        /** Toujours la derniere version publiee. */
+        const val ALERTES = "https://github.com/Joe14-94/OldPhoneCam/releases/latest/download/oldphonecam-alertes.apk"
         private const val API = "https://api.github.com/repos/Joe14-94/OldPhoneCam/releases/latest"
         private const val FICHIERS = "https://github.com/Joe14-94/OldPhoneCam/releases/download/"
         private const val CAMERA = "oldphonecam-camera.apk"
@@ -44,9 +54,12 @@ class Publication(val nom: String, private val url: String, private val sha256: 
         }
 
         /** Version connue et plus recente que celle-ci, ou null. */
-        fun connue(c: Context): Publication? {
+        fun connue(c: Context) = derniere(c)?.takeIf { Versions.plusRecente(it.nom, Installation.nom(c)) }
+
+        /** Derniere version publiee, meme si Alertes l'a deja : une camera peut etre en retard. */
+        fun derniere(c: Context): Publication? {
             val m = Commun(c).publiee?.split(' ') ?: return null
-            if (m.size != 4 || !Versions.plusRecente(m[0], Installation.nom(c))) return null
+            if (m.size != 4) return null
             return Publication(m[0], m[1], m[2], m[3].toInt(), Commun(c).synthese)
         }
 

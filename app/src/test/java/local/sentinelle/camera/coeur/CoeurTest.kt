@@ -640,6 +640,12 @@ class ServeurTest {
     private fun post(port: Int, chemin: String, corps: String = "", entete: String = "X-Sentinelle: 1") =
         brut(port, "POST $chemin HTTP/1.1\r\n$entete\r\nContent-Length: ${corps.length}\r\n\r\n$corps")
 
+    @Test fun `la page est compressee si le navigateur l'accepte`() = avecServeur { p, _, _ ->
+        fun corps(e: String) = brut(p, "GET / HTTP/1.1\r\n$e\r\n").let { it.substringBefore("\r\n\r\n") to it.substringAfter("\r\n\r\n").toByteArray(Charsets.ISO_8859_1) }
+        val (t, o) = corps("Accept-Encoding: gzip, deflate, br\r\n")
+        assertTrue("Content-Encoding: gzip" in t); assertEquals("accueil", String(java.util.zip.GZIPInputStream(o.inputStream()).readBytes()))
+        val (u, q) = corps(""); assertFalse("Content-Encoding" in u); assertEquals("accueil", String(q))
+    }
     @Test fun `rien de sensible sans session`() = avecServeur { p, _, a ->
         assertTrue(get(p, "/").startsWith("HTTP/1.1 200"))
         for (u in listOf("/api/etat", "/api/cle", "/api/image/avant", "/api/clips", "/api/clip/$ID", "/api/mini/$ID", "/api/miniature/x/1", "/inconnu"))

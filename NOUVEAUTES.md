@@ -1,5 +1,21 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.23.0
+
+### Améliorations
+
+- **Voitures la nuit :** une lumière qui avance droit et à vitesse régulière est classée « véhicule ». Les seuils restent à régler sur de vraies nuits.
+- **Alertes plus simple :** barre Accueil, Historique, Partager et Réglages, et bouton Accueil quand une caméra est ouverte.
+- **Partage par QR code :** un code installe Alertes sur un autre téléphone, un second lui donne accès à une caméra.
+- **Tableau de bord :** Alertes liste chaque caméra avec son état et sa version, ainsi que la version d'Alertes, avec les boutons de mise à jour.
+- **Moins de travail pour la caméra :** analyse de l'image allégée, reconnaissance espacée une fois une personne reconnue.
+- **Page plus légère :** elle est envoyée compressée, et ne demande plus l'état de la caméra quand elle est cachée.
+
+### Corrections
+
+- **Tombée de la nuit :** elle ne déclenche plus l'alerte « Caméra masquée ». Une lumière qui s'éteint d'un coup le peut encore.
+- **Caméra en retard :** Alertes propose encore de mettre à jour une caméra quand Alertes est déjà à jour.
+
 ## 0.22.0
 
 ### Améliorations

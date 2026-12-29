@@ -88,7 +88,7 @@ class AdaptationTest {
         val c = Chaleur(); val deux = listOf(Face.ARRIERE, Face.ZOOM)
         val vus = listOf(420, 429, 430, 425, 459, 460, 450, 431, 430, 420, 410, 429).map { c.mesurer(it); c.palier }
         assertEquals(listOf(0, 0, 1, 1, 1, 2, 2, 2, 1, 1, 0, 0), vus)
-        assertEquals(400L, c.pas(true, 560)); assertEquals(1_500L, c.pas(false, 560)); assertEquals(deux, c.cameras(deux))
+        assertEquals(400L, c.pas(true, 560)); assertEquals(1_500L, c.pas(false, 560)); assertEquals(2_800L, c.pas(false, 560, acquis = true)); assertEquals(400L, c.pas(true, 560, acquis = true)); assertEquals(deux, c.cameras(deux))
         assertTrue(c.mesurer(440)); assertFalse(c.mesurer(441))
         assertEquals(deux, c.cameras(deux)); assertTrue(c.pas(false, 560) in 2_000L until 3_000L)
         c.mesurer(470)

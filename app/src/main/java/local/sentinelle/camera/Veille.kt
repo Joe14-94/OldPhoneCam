@@ -176,6 +176,7 @@ class Veille : Service(), Appareil {
         w.println("secteur=${secteur(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))} coin=${reglages.coin.code} stockage=${clips.resume()}")
         w.println("clips=${clips.liste().size} serveur=${serveur != null}")
         w.println("reconnaissance=${reconnaissance.etat} duree=${reconnaissance.dureeMs}ms")
+        cameras.forEach { (f, c) -> w.println("lumiere ${f.code} : ${c.lumiere()}") }
         cameras.forEach { (f, c) -> c.bilans().forEach { w.println("vehicule ${f.code} : $it") } }
         if (args?.contains("modele") == true) essayerModele(args.last(), w)
         if (args?.contains("diagnostic") == true) diagnostic().forEach { (n, v) -> w.println("$n : $v") }

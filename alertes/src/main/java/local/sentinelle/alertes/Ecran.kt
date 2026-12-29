@@ -48,6 +48,7 @@ import android.widget.TextView
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Invitation
 import local.sentinelle.camera.coeur.Parc
+import local.sentinelle.camera.coeur.Versions
 import local.sentinelle.camera.coeur.hex
 import local.sentinelle.commun.Explications
 import local.sentinelle.commun.Installation
@@ -67,10 +68,13 @@ class Ecran : Activity() {
     private var ouverte: String? = null
     /** Page « Ajouter une camera » ouverte. */
     private var ajout = false
+    private var onglet = Onglet.ACCUEIL
     private var occupe = false
     /** Explications de securite ouvertes. */
     private var lecture = false
     private var avisQr: TextView? = null
+    /** Camera dont l'acces va etre donne, une fois l'utilisateur reconnu par Android. */
+    private var aPartager: String? = null
 
     override fun onCreate(sauve: Bundle?) {
         super.onCreate(sauve)
@@ -85,7 +89,7 @@ class Ecran : Activity() {
     override fun onStop() { main.removeCallbacks(suivi); super.onStop() }
 
     private val suivi = object : Runnable {
-        override fun run() { suivies.forEach(::rafraichir); main.postDelayed(this, 2_000) }
+        override fun run() { suivies.forEach(::rafraichir); if (tableau != null) { montrerTableau(); if (SystemClock.elapsedRealtime() - luesLe > 30_000) lireVersions() }; main.postDelayed(this, 2_000) }
     }
 
     private fun rafraichir(s: Suivie) {
@@ -125,65 +129,89 @@ class Ecran : Activity() {
     private fun afficher() {
         val cameras = Cameras.liste(this)
         if (ouverte !in cameras) ouverte = null
+        tableau = null
         ouverte?.let { reglagesCamera(it); return }
         page.vider()
         suivies = emptyList()
-        page.entete("OldPhoneCam Alertes", "Version ${Installation.nom(this)}")
-        val commun = Commun(this)
         val ici = CameraLocale.chercher(this)
-        // En premier : c'est ici que mene la notification d'une nouvelle version.
-        if (cameras.isNotEmpty() && !ajout) nouvelleVersion(cameras)
-        if (ici != null && !ajout) {
-            page.carte("Caméra de ce téléphone")
-            page.texte("Réglez la surveillance et regardez les enregistrements ici même.")
-            page.principal("Ouvrir la caméra") { voir("direct", null) }
-            page.second("Voir les vidéos") { voir("videos", null) }
-            page.texte("La phrase secrète est demandée à chaque ouverture : si ce téléphone est volé, les vidéos restent illisibles.")
-            if (cameras.isEmpty()) { miseAJour { listOf(Liaison(ici.adresse, ici.empreinte)) }; return }
+        if (cameras.isEmpty() || ajout) {
+            page.entete("OldPhoneCam Alertes", "Version ${Installation.nom(this)}")
+            if (ici != null && !ajout) { cameraIci(); miseAJour { listOf(Liaison(ici.adresse, ici.empreinte)) }; return }
+            if (cameras.isEmpty() && !Commun(this).securiteLue) { securite(); return }
+            jumelage(cameras.isNotEmpty())
+            return
         }
-        if (cameras.isEmpty() && !commun.securiteLue) { securite(); return }
-        if (cameras.isEmpty() || ajout) { jumelage(cameras.isNotEmpty()); return }
         Ecoute.lancer(this, tout = true)
-
-        suivies = cameras.map { id ->
-            page.carte(Reglages(this, id).nom)
-            val (t, ton) = liaison(Ecoute.etatDe(this, id))
-            val etat = page.pastille(t, ton)
-            val desarmee = listOf(page.pastille("● Surveillance désarmée : rien n'est filmé", Page.Ton.ALERTE), page.principal("Armer la surveillance") { armer(it, id) })
-            page.principal("Voir la caméra") { voir("direct", id) }
-            page.second("Voir les vidéos") { voir("videos", id) }
-            page.discret("Réglages de cette caméra") { ouverte = id; page.haut(); afficher() }
-            Suivie(id, etat, desarmee).also(::rafraichir)
+        when (onglet) {
+            Onglet.PARTAGER -> partage(cameras)
+            Onglet.REGLAGES -> reglagesGeneraux(cameras)
+            else -> { onglet = Onglet.ACCUEIL; accueil(cameras); if (ici != null) cameraIci() }
         }
+        page.barre(Onglet.BARRE, onglet.ordinal, ::aller)
+    }
 
-        page.carte("Historique des alertes")
-        page.texte("Toutes les alertes reçues, avec leur photo. Lisible même si la caméra est injoignable.")
-        page.second("Voir l'historique") { startActivity(Intent(this, Journal::class.java)) }
+    private fun aller(n: Int) {
+        val o = Onglet.entries[n]
+        if (o == Onglet.HISTORIQUE) { startActivity(Intent(this, Journal::class.java)); return }
+        onglet = o; ouverte = null; page.haut(); afficher()
+    }
 
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        // Accueil demande depuis une camera, une notification ou l'historique.
+        if (occupe) return
+        onglet = Onglet.entries.getOrElse(i.getIntExtra(ONGLET, 0)) { Onglet.ACCUEIL }
+        ouverte = null; ajout = false; lecture = false; page.haut(); afficher()
+    }
+
+    private fun cameraIci() {
+        page.carte("Caméra de ce téléphone")
+        page.paire("Direct", { voir("direct", null) }, "Vidéos", { voir("videos", null) })
+        page.texte("La phrase secrète est demandée à chaque ouverture : si ce téléphone est volé, les vidéos restent illisibles.")
+    }
+
+    /** Ce qui manque pour recevoir les alertes, ou rien. */
+    private fun autorisations() {
         val notifications = Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         val veille = !getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         val droits = !packageManager.isAutoRevokeWhitelisted
-        if (notifications || veille || droits) {
-            page.carte("Pour ne manquer aucune alerte")
-            page.texte("Android demande encore votre accord.")
-            if (notifications) page.second("Autoriser les notifications") { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) }
-            if (veille) page.second("Autoriser les alertes en veille") {
-                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-            }
-            if (droits) {
-                page.texte(Installation.DROITS)
-                page.second("Garder les autorisations") { Installation.garderDroits(this) }
-            }
+        if (!notifications && !veille && !droits) return
+        page.carte("Pour ne manquer aucune alerte")
+        page.texte("Android demande encore votre accord.")
+        if (notifications) page.second("Autoriser les notifications") { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) }
+        if (veille) page.second("Autoriser les alertes en veille") {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
-
-        if (cameras.size < Parc.MAXIMUM) {
-            page.carte("Ajouter une caméra")
-            page.texte("Reliez un autre téléphone qui filme. Ses vidéos et ses accès restent séparés de ceux des autres caméras.")
-            page.second("Relier une autre caméra") { ajout = true; page.haut(); afficher() }
+        if (droits) {
+            page.texte(Installation.DROITS)
+            page.second("Garder les autorisations") { Installation.garderDroits(this) }
         }
+    }
 
-        miseAJour { cameras.map(::liaisonAvec) }
+    /** Deux QR codes differents : l'un installe l'application, l'autre donne acces a une camera. */
+    private fun partage(cameras: List<String>) {
+        page.entete("Partager", "Avec un autre téléphone")
+        page.carte("1. Installer Alertes")
+        page.texte("Sur l'autre téléphone, scannez ce code avec l'appareil photo : il télécharge OldPhoneCam Alertes depuis GitHub. Il ne donne accès à aucune caméra. Il faut Android 11 ou plus récent.")
+        page.qr(Publication.ALERTES, "QR code pour télécharger OldPhoneCam Alertes")
+        page.second("Envoyer le lien") {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "OldPhoneCam Alertes pour Android : ${Publication.ALERTES}"), "Envoyer le lien"))
+        }
+        page.carte("2. Donner accès à une caméra")
+        page.texte("Dans Alertes, l'autre téléphone scanne ensuite un second code, valable 10 minutes. Il aura les mêmes droits que celui-ci, pour cette caméra seulement.")
+        for (id in cameras) page.principal("QR code de « ${Reglages(this, id).nom} »") { confirmerPartage(id) }
+    }
+
+    private fun reglagesGeneraux(cameras: List<String>) {
+        val commun = Commun(this)
+        page.entete("Réglages", "Alertes ${Installation.nom(this)}, sur ce téléphone")
+        page.carte("Caméras")
+        for (id in cameras) page.second(Reglages(this, id).nom) { ouverte = id; page.haut(); afficher() }
+        if (cameras.size < Parc.MAXIMUM) page.discret("Ajouter une caméra") { ajout = true; page.haut(); afficher() }
+        page.carte("Nouvelles versions")
+        page.texte(if (commun.versions) "Alertes cherche chaque jour une nouvelle version sur GitHub et vous prévient." else "Recherche quotidienne coupée : vous ne serez plus prévenu des nouvelles versions, corrections de sécurité comprises. La surveillance continue normalement.")
         page.second(if (commun.versions) "Ne plus chercher les versions sur GitHub" else "Chercher les versions sur GitHub chaque jour") { commun.versions = !commun.versions; afficher() }
+        page.carte("Sécurité")
         page.second("Comment la connexion est protégée") { securite() }
     }
 
@@ -215,7 +243,7 @@ class Ecran : Activity() {
 
         page.carte("Ajouter un autre téléphone")
         page.texte("Affichez un QR code sur ce téléphone, puis scannez-le avec OldPhoneCam Alertes sur l'autre. Il aura les mêmes droits que celui-ci, pour cette caméra seulement.")
-        page.second("Afficher un QR code") { confirmerPartage() }
+        page.second("Afficher un QR code") { confirmerPartage(id) }
 
         page.carte()
         page.principal("Retour") { fermerReglages() }
@@ -232,7 +260,7 @@ class Ecran : Activity() {
     /** Lue une fois avant de relier la camera, puis a la demande. */
     private fun securite() {
         lecture = true
-        page.vider(); suivies = emptyList(); page.haut()
+        page.vider(); suivies = emptyList(); tableau = null; page.haut()
         page.entete("OldPhoneCam Alertes", Explications.SECURITE.titre)
         page.expliquer(Explications.SECURITE)
         page.carte()
@@ -250,6 +278,7 @@ class Ecran : Activity() {
             occupe -> super.onBackPressed()
             ajout -> fermerAjout()
             ouverte != null -> fermerReglages()
+            onglet != Onglet.ACCUEIL -> aller(0)
             else -> super.onBackPressed()
         }
     }
@@ -260,13 +289,13 @@ class Ecran : Activity() {
         super.onActivityResult(code, resultat, i)
         if (resultat != RESULT_OK) return
         if (code == SCAN) i?.getStringExtra(Scan.TEXTE)?.let(Invitation::lire)?.let(::rejoindre)
-        if (code == PARTAGE) ouverte?.let(::partager)
+        if (code == PARTAGE) aPartager?.let(::partager)
     }
 
     private fun rejoindre(i: Invitation) {
         occupe = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        page.vider(); suivies = emptyList(); page.haut()
+        page.vider(); suivies = emptyList(); tableau = null; page.haut()
         page.entete("OldPhoneCam Alertes", "Relier ce téléphone")
         page.carte("QR code lu")
         val message = page.texte("Contact de la caméra…")
@@ -317,7 +346,8 @@ class Ecran : Activity() {
     }
 
     /** Un telephone laisse deverrouille ne doit pas suffire pour donner un acces durable a quelqu'un d'autre. */
-    private fun confirmerPartage() {
+    private fun confirmerPartage(id: String) {
+        aPartager = id
         val k = getSystemService(KeyguardManager::class.java)
         if (!k.isDeviceSecure) {
             AlertDialog.Builder(this).setTitle("Protégez d'abord ce téléphone")
@@ -332,7 +362,7 @@ class Ecran : Activity() {
     private fun partager(id: String) {
         val r = Reglages(this, id)
         occupe = true; lecture = false
-        page.vider(); suivies = emptyList(); page.haut()
+        page.vider(); suivies = emptyList(); tableau = null; page.haut()
         page.entete("OldPhoneCam Alertes", "Ajouter un autre téléphone")
         page.carte()
         val message = page.texte("Demande à la caméra…")
@@ -382,7 +412,7 @@ class Ecran : Activity() {
         Cameras.retirer(this, r.id)
         Ecoute.lancer(this)
         ouverte = null
-        page.vider(); suivies = emptyList(); occupe = true
+        page.vider(); suivies = emptyList(); tableau = null; occupe = true
         page.carte(); page.texte("La caméra oublie ce téléphone…")
         thread {
             // La camera cesse aussi de reconnaitre ce telephone, si elle repond vite : une camera eteinte ne doit pas bloquer l'ecran.
@@ -393,40 +423,148 @@ class Ecran : Activity() {
         }
     }
 
-    private var montree: String? = null
+    /** Une ligne du tableau de bord. */
+    private class Rang(val id: String, val etat: TextView, val armer: Button, val version: TextView, val bouton: Button)
+    private class Tableau(val rangs: List<Rang>, val alertes: Button, val toutes: Button, val chercher: Button, val avis: TextView, val synthese: TextView)
+    private var tableau: Tableau? = null
+    /** Version de chaque camera, lue depuis l'ouverture de l'ecran. */
+    private val versions = HashMap<String, Liaison.Version>()
+    private val lectures = HashSet<String>()
+    private var luesLe = 0L
+    /** Mise a jour ou recherche en cours : les boutons attendent. */
+    private var travail = false
+    private var avis = ""
 
-    /** Version publiee sur GitHub : envoyee a la camera, qui transmet ensuite la sienne a Alertes. */
-    private fun nouvelleVersion(cameras: List<String>) {
-        val p = Publication.connue(this)
-        montree = p?.nom
-        if (p == null) return
-        page.carte("Version ${p.nom} disponible")
-        val suivi = page.texte("1. Touchez « Mettre à jour » : ce téléphone envoie la nouvelle version ${if (cameras.size > 1) "à chaque caméra" else "à la caméra"}.\n2. Alertes se met à jour ensuite, en quelques minutes. Si Android demande une confirmation, ouvrez la notification.")
-        page.principal("Mettre à jour") { b ->
-            AlertDialog.Builder(this).setTitle(if (cameras.size > 1) "Mettre à jour les caméras ?" else "Mettre à jour la caméra ?")
-                .setMessage("La surveillance s'interrompt quelques instants. Les vidéos et les réglages sont conservés. Si la caméra a Android 11, il faudra confirmer sur son écran.")
-                .setPositiveButton("Mettre à jour") { _, _ ->
-                    b.isEnabled = false
-                    suivi.text = "Téléchargement, puis envoi… Plusieurs minutes à distance. Gardez cette page ouverte."
-                    thread {
-                        val t = try {
-                            val apk = p.telecharger()
-                            // Une camera absente ne doit pas empecher les autres d'etre mises a jour.
-                            cameras.joinToString("\n") { id ->
-                                val r = Reglages(this, id)
-                                val bilan = try {
-                                    val jeton = r.acces()?.first ?: throw java.io.IOException("ouvrez d'abord cette caméra sur ce téléphone")
-                                    liaisonAvec(id).mettreAJour(apk, jeton)?.let { "refusée : $it" } ?: "installation lancée."
-                                } catch (e: Exception) { "échec, ${raison(e, "la liaison a été coupée. Réessayez.")}" }
-                                "${r.nom} : $bilan"
-                            } + "\nIl reste Alertes : la mise à jour arrive dans quelques minutes. Si une notification apparaît, touchez-la pour confirmer."
-                        } catch (e: java.io.IOException) { "Mise à jour impossible : ${raison(e, "la liaison a été coupée. Vérifiez votre connexion, puis réessayez.")}" } catch (e: Exception) { "Mise à jour impossible." }
-                        runOnUiThread { suivi.text = t; b.isEnabled = true }
-                    }
-                }.setNegativeButton("Annuler", null).show()
+    /** Toutes les cameras, puis Alertes : etat, version, et ce qu'il y a a faire. */
+    private fun accueil(cameras: List<String>) {
+        page.entete("OldPhoneCam Alertes", if (cameras.size > 1) "${cameras.size} caméras" else "Vos alertes et votre caméra")
+        val rangs = cameras.map { id ->
+            page.carte(Reglages(this, id).nom)
+            val etat = page.pastille("", Page.Ton.NEUTRE)
+            val armer = page.principal("Armer la surveillance") { armer(it, id) }
+            page.paire("Direct", { voir("direct", id) }, "Vidéos", { voir("videos", id) })
+            Rang(id, etat, armer, page.texte("Lecture de la version…"), page.second("Mettre à jour cette caméra") { mettreAJour(listOf(id)) })
         }
-        // Apres le bouton : la liste peut remplir l'ecran.
-        if (p.synthese.isNotEmpty()) page.texte(p.synthese)
+        autorisations()
+        page.carte("Versions")
+        page.texte("Alertes, sur ce téléphone : ${Installation.nom(this)}")
+        val alertes = page.second("Mettre à jour") { mettreAlertesAJour() }
+        val toutes = page.principal("Mettre à jour toutes les caméras") { mettreAJour(enRetard()) }
+        val message = page.texte(avis)
+        val chercher = page.discret("Rechercher une nouvelle version") { chercherVersion(true) }
+        tableau = Tableau(rangs, alertes, toutes, chercher, message, page.texte(""))
+        montrerTableau()
+        lireVersions()
+        if (Commun(this).versions && !travail && SystemClock.elapsedRealtime() - chercheeA > 60_000) chercherVersion(false)
+        if (cameras.size < Parc.MAXIMUM) {
+            page.carte()
+            page.discret("Ajouter une caméra") { ajout = true; page.haut(); afficher() }
+        }
+    }
+    private var chercheeA = -60_001L
+
+    private fun enRetard(): List<String> {
+        val p = Publication.derniere(this) ?: return emptyList()
+        return tableau?.rangs.orEmpty().map { it.id }.filter { id -> versions[id]?.let { Versions.plusRecente(p.nom, it.nom) } == true }
+    }
+
+    /** Alertes proposee par une camera a jour, plus recente que celle-ci. */
+    private fun chezUneCamera() = versions.entries.filter { it.value.code > Installation.version(this) }.maxByOrNull { it.value.code }
+
+    private fun montrerTableau() {
+        val t = tableau ?: return
+        val p = Publication.derniere(this)
+        val retard = enRetard()
+        fun montrer(b: Button, oui: Boolean) { b.visibility = if (oui) View.VISIBLE else View.GONE; b.isEnabled = !travail }
+        for (r in t.rangs) {
+            val e = Ecoute.etatDe(this, r.id)
+            val (texte, ton) = Parc.statut(e).let { (x, bon) -> x to (if (bon == null) Page.Ton.NEUTRE else if (bon) Page.Ton.BON else Page.Ton.ALERTE) }
+            if (r.etat.text.toString() != texte) page.teinter(r.etat, texte, ton)
+            val v = versions[r.id]
+            val ligne = when {
+                v == null -> if (r.id in lectures) "Lecture de la version…" else "Version inconnue : la caméra n'a pas répondu"
+                r.id in retard -> "Version ${v.nom}, la ${p?.nom} est disponible"
+                else -> "Version ${v.nom}"
+            }
+            if (r.version.text.toString() != ligne) r.version.text = ligne
+            r.armer.visibility = if (e.arme == false && e.joignable == true) View.VISIBLE else View.GONE
+            montrer(r.bouton, r.id in retard)
+        }
+        val nouvelle = listOfNotNull(Publication.connue(this)?.nom, chezUneCamera()?.value?.nom).reduceOrNull { a, b -> if (Versions.plusRecente(b, a)) b else a }
+        t.alertes.text = "Mettre à jour Alertes en $nouvelle"
+        montrer(t.alertes, nouvelle != null)
+        montrer(t.toutes, retard.size > 1)
+        t.chercher.isEnabled = !travail
+        if (t.avis.text.toString() != avis) t.avis.text = avis
+        val synthese = if (p != null && (retard.isNotEmpty() || nouvelle != null)) p.synthese else ""
+        if (t.synthese.text.toString() != synthese) t.synthese.text = synthese
+    }
+
+    private fun lireVersions() {
+        luesLe = SystemClock.elapsedRealtime()
+        for (r in tableau?.rangs.orEmpty()) if (lectures.add(r.id)) thread {
+            val v = try { liaisonAvec(r.id).version() } catch (_: Exception) { null }
+            runOnUiThread { lectures.remove(r.id); if (v != null) versions[r.id] = v; if (!isDestroyed) montrerTableau() }
+        }
+    }
+
+    /** [demandee] : l'utilisateur a touche le bouton, le resultat est dit meme s'il n'y a rien de nouveau. */
+    private fun chercherVersion(demandee: Boolean) {
+        chercheeA = SystemClock.elapsedRealtime()
+        if (demandee) { travail = true; avis = "Recherche…"; montrerTableau(); lireVersions() }
+        thread {
+            val t = try { Publication.chercher(this); Publication.derniere(this)?.let { "Dernière version publiée : ${it.nom}." } ?: "Aucune version publiée." }
+                catch (_: Exception) { "Recherche impossible : vérifiez la connexion de ce téléphone." }
+            runOnUiThread { if (demandee) { travail = false; avis = t }; if (!isDestroyed) montrerTableau() }
+        }
+    }
+
+    /** Lance [action] hors du fil d'affichage ; elle rend le message a montrer. */
+    private fun travailler(debut: String, action: () -> String) {
+        if (travail) return
+        travail = true; avis = debut; montrerTableau()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        thread {
+            val t = try { action() } catch (e: java.io.IOException) { "Mise à jour impossible : ${raison(e, "la liaison a été coupée. Vérifiez votre connexion, puis réessayez.")}" } catch (_: Exception) { "Mise à jour impossible." }
+            runOnUiThread { travail = false; avis = t; window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (!isDestroyed) { montrerTableau(); lireVersions() } }
+        }
+    }
+
+    private fun mettreAJour(cameras: List<String>) {
+        val p = Publication.derniere(this) ?: return
+        if (cameras.isEmpty()) return
+        AlertDialog.Builder(this).setTitle(if (cameras.size > 1) "Mettre à jour ${cameras.size} caméras en ${p.nom} ?" else "Mettre à jour « ${Reglages(this, cameras[0]).nom} » en ${p.nom} ?")
+            .setMessage("La surveillance s'interrompt quelques instants. Les vidéos et les réglages sont conservés. Si la caméra a Android 11, il faudra confirmer sur son écran.")
+            .setPositiveButton("Mettre à jour") { _, _ ->
+                travailler("Téléchargement, puis envoi… Plusieurs minutes à distance. Gardez cette page ouverte.") {
+                    val apk = p.telecharger()
+                    // Une camera absente ne doit pas empecher les autres d'etre mises a jour.
+                    cameras.joinToString("\n") { id ->
+                        val r = Reglages(this, id)
+                        val bilan = try {
+                            val jeton = r.acces()?.first ?: throw java.io.IOException("ouvrez d'abord cette caméra sur ce téléphone")
+                            liaisonAvec(id).mettreAJour(apk, jeton)?.let { "refusée : $it" } ?: "installation lancée. Sa nouvelle version s'affichera ici dans quelques minutes."
+                        } catch (e: Exception) { "échec, ${raison(e, "la liaison a été coupée. Réessayez.")}" }
+                        "${r.nom} : $bilan"
+                    }
+                }
+            }.setNegativeButton("Annuler", null).show()
+    }
+
+    private fun mettreAlertesAJour() {
+        if (!packageManager.canRequestPackageInstalls()) {
+            avis = "Android demande d'abord votre accord, puis touchez de nouveau ce bouton."; montrerTableau()
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        val c = chezUneCamera()?.toPair()
+        val p = Publication.connue(this)
+        val publiee = p != null && (c == null || Versions.plusRecente(p.nom, c.second.nom))
+        if (p == null && c == null) return
+        travailler("Téléchargement d'Alertes…") {
+            Installation.lancer(this, if (publiee) p!!.alertes() else liaisonAvec(c!!.first).telecharger(c.second))
+            "Installation d'Alertes en cours. Si Android demande une confirmation, ouvrez la notification."
+        }
     }
 
     /** Version installee, et recherche automatique d'une nouvelle a chaque ouverture. */
@@ -460,9 +598,7 @@ class Ecran : Activity() {
                     val m = reponses.mapNotNull { x -> x?.second?.let { x.first to it } }.maxByOrNull { it.second.code }
                     if (m != null && m.second.code > Installation.version(this)) { trouvee = m; "La version ${m.second.nom} est disponible." } else "Votre application est à jour."
                 } catch (_: Exception) { "Caméra injoignable : recherche impossible pour le moment." }
-                val r = Commun(this)
-                val p = if (Cameras.liste(this).isNotEmpty() && r.versions) try { Publication.chercher(this) } catch (_: Exception) { null } else null
-                runOnUiThread { if (p != null && p.nom != montree && !isDestroyed && !occupe && !lecture && !ajout && ouverte == null) { afficher(); return@runOnUiThread }; suivi.text = t; b.text = trouvee?.let { "Installer la version ${it.second.nom}" } ?: "Rechercher une mise à jour"; b.isEnabled = true }
+                runOnUiThread { suivi.text = t; b.text = trouvee?.let { "Installer la version ${it.second.nom}" } ?: "Rechercher une mise à jour"; b.isEnabled = true }
             }
         }
         chercher()
@@ -521,6 +657,15 @@ class Ecran : Activity() {
     }
 }
 
+/** Rubriques d'Alertes, dans l'ordre de la barre du bas. */
+enum class Onglet(val nom: String, val dessin: Int) {
+    ACCUEIL("Accueil", R.drawable.onglet_accueil), HISTORIQUE("Historique", R.drawable.onglet_historique),
+    PARTAGER("Partager", R.drawable.onglet_partager), REGLAGES("Réglages", R.drawable.onglet_reglages);
+
+    companion object { val BARRE = entries.map { it.nom to it.dessin } }
+}
+
+const val ONGLET = "onglet"
 private const val SCAN = 21
 private const val PARTAGE = 22
 
@@ -664,6 +809,13 @@ class Vue : Activity() {
                 contentDescription = "Photo de l'alerte de " + DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(alerte.groupValues[2].toLong()))
             }, LinearLayout.LayoutParams(-1, 0, 3f))
             addView(attente, LinearLayout.LayoutParams(-1, 0, 1f))
+            // La barre du bas vient de la camera : tant qu'elle ne repond pas, ce bouton la remplace.
+            addView(TextView(this@Vue).apply {
+                text = "Accueil"; textSize = 16f; gravity = Gravity.CENTER; setTextColor(getColor(R.color.action))
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                val m = (18 * resources.displayMetrics.density).toInt(); setPadding(m, m, m, m); isFocusable = true
+                setOnClickListener { startActivity(Intent(this@Vue, Ecran::class.java)); finish() }
+            }, LinearLayout.LayoutParams(-1, -2))
         }
         this.voile = voile
         val depart = "$racine#$rubrique"

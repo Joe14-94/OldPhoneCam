@@ -26,9 +26,33 @@ class Page(private val a: Activity) {
     private val colonne = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(32)) }
     private var cible: LinearLayout = colonne
 
-    private val defilement = ScrollView(a).apply { fitsSystemWindows = true; isVerticalScrollBarEnabled = false; addView(colonne) }
+    private val defilement = ScrollView(a).apply { isVerticalScrollBarEnabled = false; addView(colonne) }
+    private val bas = LinearLayout(a).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(6), dp(8), dp(6)); setBackgroundColor(couleur("carte")); visibility = View.GONE }
 
-    init { a.setContentView(defilement) }
+    init {
+        a.setContentView(LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL; fitsSystemWindows = true
+            addView(defilement, LinearLayout.LayoutParams(-1, 0, 1f)); addView(bas, LinearLayout.LayoutParams(-1, -2))
+        })
+    }
+
+    /** Barre du bas : [onglets] = nom et icone. Retiree par [vider]. */
+    fun barre(onglets: List<Pair<String, Int>>, actif: Int, action: (Int) -> Unit) {
+        bas.removeAllViews(); bas.visibility = View.VISIBLE
+        onglets.forEachIndexed { n, (nom, dessin) ->
+            val teinte = if (n == actif) "action" else "doux"
+            bas.addView(LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; minimumHeight = dp(56); isFocusable = true; isSelected = n == actif
+                background = RippleDrawable(ColorStateList.valueOf(couleur("action") and 0xffffff or 0x22000000), null, forme("texte", 12))
+                addView(ImageView(a).apply {
+                    setImageResource(dessin); setColorFilter(couleur(teinte)); setPadding(dp(16), dp(2), dp(16), dp(2)); if (n == actif) background = forme("voile", 99)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(-2, -2))
+                addView(brut(nom, 12f, teinte, true).apply { maxLines = 1 }, LinearLayout.LayoutParams(-2, -2))
+                setOnClickListener { action(n) }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+    }
 
     private fun dp(n: Int) = (n * a.resources.displayMetrics.density).toInt()
     private fun id(nom: String, genre: String) = a.resources.getIdentifier(nom, genre, a.packageName)
@@ -39,7 +63,7 @@ class Page(private val a: Activity) {
         return v
     }
 
-    fun vider() { colonne.removeAllViews(); cible = colonne }
+    fun vider() { bas.visibility = View.GONE; colonne.removeAllViews(); cible = colonne }
     /** Nouvelle page : la lecture reprend au debut. */
     fun haut() = defilement.post { defilement.scrollTo(0, 0) }
 
@@ -104,6 +128,13 @@ class Page(private val a: Activity) {
 
     fun principal(t: String, action: (Button) -> Unit) = poser(bouton(t, "sur_action", "action", action), 14)
     fun second(t: String, action: (Button) -> Unit) = poser(bouton(t, "action", "voile", action), 10)
+    /** Deux boutons de meme importance, cote a cote. */
+    fun paire(t1: String, a1: () -> Unit, t2: String, a2: () -> Unit) {
+        val l = LinearLayout(a)
+        l.addView(bouton(t1, "sur_action", "action") { a1() }, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(10) })
+        l.addView(bouton(t2, "action", "voile") { a2() }, LinearLayout.LayoutParams(0, -1, 1f))
+        poser(l, 14)
+    }
     fun discret(t: String, danger: Boolean = false, action: (Button) -> Unit) = poser(bouton(t, if (danger) "danger" else "action", null, action), 6)
 
     /** Une ligne a toucher : photo a gauche, puis titre et detail. Rend l'emplacement de la photo, ou null sans photo. */

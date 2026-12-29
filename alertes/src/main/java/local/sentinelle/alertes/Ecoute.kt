@@ -196,7 +196,7 @@ class Ecoute : Service() {
                 val v = l.version() ?: return@synchronized true
                 if (v.code <= Installation.version(this@Ecoute) || v.code == r.essai) return@synchronized true
                 if (!packageManager.canRequestPackageInstalls()) {
-                    Installation.avertir(this@Ecoute, "Il reste Alertes à mettre à jour", "La caméra est en version ${v.nom}. Touchez, puis « Installer la version ${v.nom} ».", Intent(this@Ecoute, Ecran::class.java))
+                    Installation.avertir(this@Ecoute, "Il reste Alertes à mettre à jour", "La caméra est en version ${v.nom}. Touchez, puis « Mettre à jour Alertes en ${v.nom} ».", Intent(this@Ecoute, Ecran::class.java))
                     return@synchronized true
                 }
                 val apk = l.telecharger(v)

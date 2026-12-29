@@ -159,6 +159,7 @@ progress::-moz-progress-bar { background: var(--action); border-radius: 99px; }
 
 nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; justify-content: center; background: var(--carte); box-shadow: 0 -1px 0 var(--bord); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
 nav a { flex: 1; max-width: 200px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 0; border-radius: 12px; color: var(--doux); text-decoration: none; font-size: .8125rem; font-weight: 600; }
+nav a[hidden] { display: none; }
 nav svg.icone { width: 60px; height: 30px; padding: 3px 0; border-radius: 99px; }
 nav a[aria-current] { color: var(--action); }
 nav a[aria-current] svg { background: var(--voile); }

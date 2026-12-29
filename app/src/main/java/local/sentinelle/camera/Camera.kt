@@ -20,6 +20,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
@@ -61,7 +63,9 @@ import local.sentinelle.camera.coeur.Detecteur
 import local.sentinelle.camera.coeur.Durees
 import local.sentinelle.camera.coeur.Face
 import local.sentinelle.camera.coeur.Genre
+import local.sentinelle.camera.coeur.Nuit
 import local.sentinelle.camera.coeur.Objet
+import local.sentinelle.camera.coeur.Phares
 import local.sentinelle.camera.coeur.Regard
 import local.sentinelle.camera.coeur.Repere
 import local.sentinelle.camera.coeur.Sorte
@@ -96,6 +100,11 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private var format: MediaFormat? = null
     private var detecteur = Detecteur()
     private val regard = Regard()
+    private val phares = Phares(L_VUE, H_VUE)
+    private val nuit = Nuit()
+    /** Sensibilite ISO multipliee par la pose, en secondes ; null si le capteur ne la donne pas. */
+    private var effort: Float? = null
+    private var dernierSuivi = 0L
     /** Toute l'image a change d'un coup pendant ce clip : peut-etre quelqu'un qui couvre la camera. */
     private var bascule = false
     private val avant = ArrayDeque<Morceau>()
@@ -253,6 +262,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             derniereVideo = derniereImage
             etat = OUVERTURE
             val n = ++ouverture
+            phares.oublier(); effort = null
             detecteur = Detecteur().also { it.regler(vision) }
             val id = identifiant(contexte, face)
             if (id == null) { panne("capteur introuvable"); return }
@@ -280,6 +290,15 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         } catch (e: Exception) { panne(e.javaClass.simpleName) }
     }
 
+    private val mesures = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(s: CameraCaptureSession, q: CaptureRequest, r: TotalCaptureResult) {
+            if (r.frameNumber % 15 != 0L) return
+            val iso = r.get(CaptureResult.SENSOR_SENSITIVITY); val pose = r.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            val gain = (r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100f
+            effort = if (iso == null || pose == null) null else iso * gain * (pose / 1e9f)
+        }
+    }
+
     private fun configurer(c: CameraDevice, infos: CameraCharacteristics) {
         val cibles = listOf(incrustation?.entree ?: surface!!, lecteur!!.surface)
         val plages = infos.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty()
@@ -296,7 +315,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
                                 cibles.forEach(::addTarget)
                                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, plage)
                             }.build()
-                            s.setRepeatingRequest(r, null, h)
+                            s.setRepeatingRequest(r, mesures, h)
                             etat = if (incrustation != null) "camera active" else "camera active, sans date dans l'image"
                             Log.i(TAG, "Camera ${face.code} active, $plage images/s")
                         } catch (e: Exception) { panne(e.javaClass.simpleName) }
@@ -378,21 +397,38 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private fun analyser(image: Image) {
         val t = SystemClock.elapsedRealtime()
         derniereImage = t
-        if (t - derniereAnalyse < 200) return
-        derniereAnalyse = t
+        // Entre deux analyses, seuls les feux qui se deplacent la nuit sont suivis.
+        val complete = t - derniereAnalyse >= 200
+        if (!complete && !(nuit.active && phares.presse(image.timestamp / 1_000_000) && t - dernierSuivi >= 90)) return
+        dernierSuivi = t
+        if (complete) derniereAnalyse = t
         instantUs = image.timestamp / 1000 - decalage(image.timestamp / 1000)
         val n = versNv21(image)
         synchronized(verrouImage) { nv21 = n }
+        if (!complete) { suivrePhares(n, t, image.timestamp / 1_000_000, false); return }
         val grille = Detecteur.grille(n, L_VUE, H_VUE)
-        if (detecteur.analyser(grille, surveillees, Detecteur.detail(n, L_VUE, H_VUE))) {
+        val mouvement = detecteur.analyser(grille, surveillees, Detecteur.detail(n, L_VUE, H_VUE))
+        if (mouvement) {
             evenement(t, Cause.MOUVEMENT)
             if (detecteur.cadre == null) bascule = true
             reconnaitre(t, n)
         } else detecteur.piste?.let { pister(t, n) }
-        if (regard.analyser(grille, t)) {
+        val sombre = nuit.active
+        if (nuit.mesurer(grille.sortedArray()[grille.size / 2], effort, t)) suivrePhares(n, t, image.timestamp / 1_000_000, mouvement) else if (sombre) phares.oublier()
+        if (nuit.active != sombre) Log.i(TAG, "Camera ${face.code} : ${if (sombre) "jour" else "nuit"}, effort ${effort?.toInt()}")
+        if (regard.analyser(grille, t, nuit.active)) {
             Log.w(TAG, "Camera ${face.code} : vue perdue ou changee")
             alertes.ajouter(Alertes.MASQUEE) { miniature() }
         }
+    }
+
+    /** La nuit, un vehicule se reconnait a ses feux : le modele ne voit que des taches. [filme] : ce mouvement est deja pris en compte. */
+    private fun suivrePhares(image: ByteArray, t: Long, instantMs: Long, filme: Boolean) {
+        val o = phares.voir(image, surveillees, instantMs) ?: return
+        val c = o.cases(L_VUE, H_VUE)
+        if (!filme) evenement(t, Cause.MOUVEMENT, cadre = c, taille = c.l * c.h)
+        analyse = true
+        reconnu(o, image, t, instantUs)
     }
 
     private fun evenement(t: Long, cause: Cause, signaler: Boolean = true, cadre: Cadre? = detecteur.cadre, taille: Int = detecteur.taille) {
@@ -423,7 +459,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     /** Cherche une personne ou un vehicule, tour a tour en gros plan sur le mouvement et sur l'image entiere. */
     private fun reconnaitre(t: Long, image: ByteArray) {
         // Le vent peut durer des heures : analyses serrees au debut, puis espacees.
-        val pas = chaleur.pas(t - premierMouvement < 5_000, reconnaissance.dureeMs)
+        val pas = chaleur.pas(t - premierMouvement < 5_000, reconnaissance.dureeMs, Cause.PERSONNE in causes)
         if (rechercheEnCours || t - derniereRecherche < pas) return
         rechercheEnCours = true
         derniereRecherche = t
@@ -471,7 +507,8 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     }
 
     /** Derniers vehicules vus par le modele, pour le diagnostic. */
-    fun bilans() = suivi.bilans.toList()
+    fun bilans() = suivi.bilans.toList() + phares.bilans.map { "feux, $it" }
+    fun lumiere() = "${if (nuit.active) "nuit" else "jour"}, effort ${effort?.let { "%.1f".format(Locale.ROOT, it) } ?: "inconnu"}"
 
     private fun reconnu(o: Objet, image: ByteArray, t: Long, instant: Long) {
         traces.noter(instant, o.genre.cause, o.zone, o.score, o.sorte)
@@ -547,6 +584,8 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val entiere = imageVignette
         val zone = zoneVignette
         val vues = traces
+        // La premiere copie est toujours faite : si le telephone disparait, le debut de la scene reste.
+        if (provisoire && copies > 1 && !bascule && !Cause.aGarder(causes, analyse, tri)) return false
         if (!provisoire && !bascule && !Cause.aGarder(causes, analyse, tri)) { Log.i(TAG, "Clip ${face.code} non garde : ni personne ni vehicule"); return false }
         val debut = brut.indexOfFirst { it.cle }
         if (f == null || debut < 0 || brut.size - debut < 2) return false

@@ -22,6 +22,19 @@ object Parc {
 
     class Etat(val nom: String, val joignable: Boolean?, val arme: Boolean?, val parTor: Boolean, val refuse: Boolean = false)
 
+    /** Etat court pour le tableau de bord. Second element : tout va bien, un probleme, ou null si on ne sait pas encore. */
+    fun statut(e: Etat): Pair<String, Boolean?> {
+        val voie = if (e.parTor) "par Tor" else "en Wi-Fi"
+        return when {
+            e.refuse -> "● Plus reliée à ce téléphone" to false
+            e.joignable == false -> "● Injoignable" to false
+            e.joignable == null -> "● Connexion…" to null
+            e.arme == false -> "● Désarmée, $voie" to false
+            e.arme == null -> "● Connectée $voie" to true
+            else -> "● Surveillance active, $voie" to true
+        }
+    }
+
     /** Une ligne pour toutes les cameras. Ce qui ne va pas passe avant le reste. */
     fun resume(l: List<Etat>, enLigne: Boolean): String {
         val e = l.singleOrNull()

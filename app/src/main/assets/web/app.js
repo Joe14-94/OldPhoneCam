@@ -33,6 +33,11 @@ function montrerRubrique() {
   scrollTo(0, 0);
 }
 addEventListener('hashchange', montrerRubrique);
+// Dans Alertes seulement : retour à la liste des caméras.
+if (coffreAndroid && coffreAndroid.accueil) {
+  $('versAccueil').hidden = false;
+  $('versAccueil').addEventListener('click', e => { e.preventDefault(); coffreAndroid.accueil(); });
+}
 const icone = nom => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
   s.setAttribute('aria-hidden', 'true'); u.setAttribute('href', '#i-' + nom); s.append(u); return s;
@@ -372,6 +377,8 @@ async function lireListe() {
 
 async function boucleEtat() {
   while (ouvert) {
+    // Page cachée : rien à afficher, la caméra et la liaison se reposent.
+    if (document.hidden) { await pause(1000); continue; }
     try {
       const r = await appel('/api/etat');
       let version = '';

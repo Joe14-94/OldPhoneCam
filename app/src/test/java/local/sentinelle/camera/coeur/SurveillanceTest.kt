@@ -24,10 +24,10 @@ class RegardTest {
     private class Jeu(val r: Regard = Regard()) {
         var t = 0L
         val alea = Random(2)
-        fun voir(secondes: Int, vue: (Int) -> FloatArray): Int = (0 until secondes * 5).count { i ->
+        fun voir(secondes: Int, nuit: Boolean = false, vue: (Int) -> FloatArray): Int = (0 until secondes * 5).count { i ->
             t += 200
             val g = vue(i)
-            r.analyser(FloatArray(CASES) { (g[it] + alea.nextGaussian().toFloat()).coerceIn(0f, 255f) }, t)
+            r.analyser(FloatArray(CASES) { (g[it] + alea.nextGaussian().toFloat()).coerceIn(0f, 255f) }, t, nuit)
         }
     }
 
@@ -53,6 +53,21 @@ class RegardTest {
         assertEquals("nuit", 0, j.voir(600) { noir })
         assertEquals("aube", 0, j.voir(duree) { i -> val k = exp(-(duree - i / 5f) / 360f); FloatArray(CASES) { jour[it] * k } })
         assertEquals("nuages", 0, j.voir(600) { i -> val k = if (i / 100 % 2 == 0) 0.5f else 1f; FloatArray(CASES) { jour[it] * k } })
+    }
+    @Test fun `une nuit qui tombe vite ne donne pas d'alerte, une main posee en donne une`() {
+        // Le capteur ne compense plus : l'image perd en deux a cinq minutes tout son contraste, et les ombres deviennent noires.
+        for (duree in listOf(120, 180, 300)) for (seuil in listOf(0, 15)) {
+            val j = Jeu(); j.voir(60) { jour }
+            assertEquals("$duree s, $seuil", 0, j.voir(duree) { i -> val k = 1 - i / 5f / duree; FloatArray(CASES) { (jour[it] * k - seuil).coerceAtLeast(0f) } })
+            assertEquals(0, j.voir(600, true) { noir })
+        }
+        // Pendant le crepuscule, un cache reste signale.
+        val j = Jeu(); j.voir(60) { jour }; j.voir(60) { i -> FloatArray(CASES) { jour[it] * (1 - i / 1200f) } }
+        assertEquals(1, j.voir(40, true) { noir })
+    }
+    @Test fun `la nuit, un lampadaire qui s'allume ne donne pas d'alerte`() {
+        val j = Jeu(); val a = scene(5, 40); val b = scene(5, 90)
+        assertEquals(0, j.voir(120, true) { a }); assertEquals(0, j.voir(600, true) { b })
     }
     @Test fun `un passage bref ou des phares ne donnent pas d'alerte`() {
         val j = Jeu(); j.voir(60) { jour }
