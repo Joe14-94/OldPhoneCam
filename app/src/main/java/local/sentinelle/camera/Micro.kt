@@ -105,13 +105,12 @@ class Micro(private val contexte: Context, private val sourd: () -> Boolean, pri
                 else { muettes = 0; recu = true; etat = "actif" }
 
                 val niveau = detecteur.niveau(s, n)
-                val marge = ecoute.detection.marge
                 pic = maxOf(pic, detecteur.pointe)
                 val maintenant = System.nanoTime()
                 if (detecteur.pointe >= pointe || maintenant - instantPointe > 4_000_000_000L) { pointe = detecteur.pointe; instantPointe = maintenant }
                 this.niveau = niveau
                 fond = if (detecteur.fond.isNaN()) -99f else detecteur.fond
-                if (!sourd() && detecteur.analyser(niveau, marge ?: 999f, detecteur.pointe)) {
+                if (!sourd() && detecteur.analyser(niveau, ecoute.detection.marge, detecteur.pointe)) {
                     dernierBruit = System.currentTimeMillis()
                     Log.i(TAG, "Bruit : ${niveau.toInt()} dB, pointe ${detecteur.pointe.toInt()} dB, fond ${detecteur.fond.toInt()} dB")
                     bruit()

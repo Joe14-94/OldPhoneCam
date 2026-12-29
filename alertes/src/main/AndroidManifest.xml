@@ -37,6 +37,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".Vue" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <activity android:name=".Journal" android:exported="false" />
         <activity android:name=".Scan" android:exported="false" android:screenOrientation="portrait" />
         <service android:name=".Ecoute" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Liaison directe avec la camera personnelle de l'utilisateur, sans service tiers" />

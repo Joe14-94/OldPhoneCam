@@ -56,8 +56,8 @@ class DetecteurSon {
         return moyen
     }
 
-    /** Vrai pour un choc net, ou un bruit plus faible qui dure environ 0,6 seconde. */
-    fun analyser(niveau: Float, marge: Float, pointe: Float = niveau): Boolean {
+    /** Vrai pour un choc net, ou un bruit plus faible qui dure environ 0,6 seconde. Sans [marge], le fond est suivi mais rien n'est signale. */
+    fun analyser(niveau: Float, marge: Float?, pointe: Float = niveau): Boolean {
         val n = maxOf(PLANCHER, niveau)
         if (apprentissage < TRANCHES_APPRENTISSAGE) {
             fond = if (fond.isNaN()) n else fond + (n - fond) * 0.15f
@@ -65,9 +65,10 @@ class DetecteurSon {
             return false
         }
         val ecart = n - fond
-        val choc = pointe > seuil(fond, marge)
+        val choc = marge != null && pointe > seuil(fond, marge)
         // Un bruit durable (pluie, ventilation) devient le nouveau fond en une minute environ.
         fond += ecart * if (ecart > 0) 0.004f else 0.05f
+        if (marge == null) { fortes = 0; return false }
         // Compteur de tranches : monte de 2 quand c'est fort, descend de 1 sinon.
         fortes = if (n - reference(fond) > marge) minOf(DUREE, fortes + 2) else maxOf(0, fortes - 1)
         if (choc || fortes >= DUREE) { fortes = 0; return true }

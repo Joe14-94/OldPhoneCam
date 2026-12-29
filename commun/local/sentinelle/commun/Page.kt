@@ -106,6 +106,30 @@ class Page(private val a: Activity) {
     fun second(t: String, action: (Button) -> Unit) = poser(bouton(t, "action", "voile", action), 10)
     fun discret(t: String, danger: Boolean = false, action: (Button) -> Unit) = poser(bouton(t, if (danger) "danger" else "action", null, action), 6)
 
+    /** Une ligne a toucher : photo a gauche, puis titre et detail. Rend l'emplacement de la photo, ou null sans photo. */
+    fun ligne(titre: String, detail: String, photo: Boolean, action: () -> Unit): ImageView? {
+        val l = LinearLayout(a).apply {
+            gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(56); setPadding(0, dp(6), 0, dp(6))
+            background = RippleDrawable(ColorStateList.valueOf(couleur("texte") and 0xffffff or 0x22000000), null, forme("texte", 12))
+            isFocusable = true; setOnClickListener { action() }
+        }
+        val image = if (photo) ImageView(a).apply {
+            background = forme("creux", 12); clipToOutline = true; scaleType = ImageView.ScaleType.CENTER_CROP
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        } else null
+        if (image != null) l.addView(image, LinearLayout.LayoutParams(dp(112), dp(84)).apply { marginEnd = dp(14) })
+        l.addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; addView(brut(titre, 16f, "texte", true)); addView(brut(detail, 14f, "doux")) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        poser(l, 6)
+        return image
+    }
+
+    /** Choix dans une liste. [action] n'est appelee que si l'utilisateur change de choix. */
+    fun choix(titre: String, choix: List<String>, actuel: Int, action: (Int) -> Unit) =
+        second("$titre : ${choix[actuel]}") {
+            android.app.AlertDialog.Builder(a).setTitle(titre).setSingleChoiceItems(choix.toTypedArray(), actuel) { d, n -> d.dismiss(); if (n != actuel) action(n) }
+                .setNegativeButton("Annuler", null).show()
+        }
+
     fun champ(titre: String, exemple: String, type: Int): EditText {
         val etiquette = poser(brut(titre, 14f, "texte", true), 16)
         return poser(EditText(a).apply {

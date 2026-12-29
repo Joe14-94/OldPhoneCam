@@ -34,6 +34,8 @@ class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, pr
                 }
             }
         } catch (_: Exception) { liste.clear(); numero = 0; precedentes = emptyList() }
+        // Sans attendre une alerte : au demarrage suivant, un telephone deja a jour ne doit pas recevoir de nouveau les anciennes.
+        garder()
     }
 
     private fun garder() {
@@ -95,7 +97,7 @@ class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, pr
         const val DEBRANCHE = "debranche"
         const val REBRANCHE = "rebranche"
         const val BATTERIE = "batterie"
-        private const val DEMARRAGES = 50
+        private const val DEMARRAGES = 200
         /** Batterie presque vide, en plus de BATTERIE. */
         const val CRITIQUE = "critique"
         /** Camera couverte, eblouie ou deplacee. */

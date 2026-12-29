@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.util.Log
 import local.sentinelle.camera.coeur.Alertes
 import local.sentinelle.camera.coeur.Parc
+import local.sentinelle.camera.coeur.Recu
 import local.sentinelle.camera.coeur.Vigie
 import local.sentinelle.commun.Installation
 import org.json.JSONObject
@@ -146,12 +147,14 @@ class Ecoute : Service() {
                     }
                     val liste = j.getJSONArray("evenements")
                     // Au premier contact, les alertes sont anterieures au jumelage. Ensuite, une seule notification par type, avec leur nombre.
-                    if (!premier) (0 until liste.length()).map(liste::getJSONObject)
-                        .groupBy { ident(it.getString("type"), it.optString("objet")) }.values.forEach { groupe ->
+                    val recues = if (premier) emptyList() else (0 until liste.length()).map(liste::getJSONObject)
+                    val groupes = recues.groupBy { ident(it.getString("type"), it.optString("objet")) }.values
+                    ranger(j.getString("instance"), recues, groupes.mapTo(HashSet()) { it.last() })
+                    groupes.forEach { groupe ->
                             val e = groupe.last()
                             val ouverture = ouverture(j.getString("instance"), e)
                             evenement(e.getString("type"), e.getLong("heure"), e.optString("objet"), e.optString("sorte"), groupe.size, ouverture)
-                            illustrer(e.getString("type"), e.getLong("heure"), j.getString("instance"), e.optLong("numero"), e.optBoolean("image"), e.optString("objet"), e.optString("sorte"), groupe.size, ouverture)
+                            illustrer(e.getString("type"), e.getLong("heure"), j.getString("instance"), e.optLong("numero"), e.optBoolean("image"), e.optString("objet"), e.optString("sorte"), groupe.size, ouverture, recu(j.getString("instance"), e))
                         }
                     premier = false
                     // La camera redemarre quand elle est mise a jour : c'est le moment de comparer les versions.
@@ -212,9 +215,9 @@ class Ecoute : Service() {
         }
         private fun detail(t: Long, nombre: Int) = heure(t) + if (nombre > 1) ", $nombre alertes pendant la coupure" else ""
 
-        /** Une personne et un vehicule ont chacun leur notification : l'un ne remplace pas l'autre. */
+        /** Une personne, un vehicule et un autre mouvement ont chacun leur notification : l'un ne remplace pas l'autre. */
         private fun ident(type: String, objet: String) = when (type) {
-            Alertes.MOUVEMENT -> if (objet == "vehicule") 17 else 10
+            Alertes.MOUVEMENT -> when (objet) { "vehicule" -> 17; "personne" -> 10; else -> 21 }
             Alertes.BRUIT -> 16
             Alertes.PANNE -> 11
             Alertes.DEBRANCHE, Alertes.REBRANCHE -> 12
@@ -226,35 +229,24 @@ class Ecoute : Service() {
             else -> 15
         }
 
-        private fun titreMouvement(objet: String, sorte: String) = when (objet) {
-            "personne" -> "Personne détectée"
-            "vehicule" -> when (sorte) {
-                "voiture" -> "Voiture détectée"
-                "camion" -> "Camion détecté"
-                "moto" -> "Moto détectée"
-                "bus" -> "Bus détecté"
-                "velo" -> "Vélo détecté"
-                else -> "Véhicule détecté"
-            }
-            else -> "Mouvement détecté"
+        private fun evenement(type: String, t: Long, objet: String, sorte: String, nombre: Int, ouverture: String) {
+            val canal = if (type in setOf(Alertes.REBRANCHE, Alertes.ARME, Alertes.DESARME)) "infos" else "alertes"
+            alerter(ident(type, objet), canal, Recu.titre(type, objet, sorte) ?: return, detail(t, nombre), if (type == Alertes.MOUVEMENT || type == Alertes.BRUIT) ouverture else "direct")
         }
 
-        private fun evenement(type: String, t: Long, objet: String, sorte: String, nombre: Int, ouverture: String) {
-            val h = detail(t, nombre)
-            when (type) {
-                Alertes.MOUVEMENT -> alerter(ident(type, objet), "alertes", titreMouvement(objet, sorte), h, ouverture)
-                Alertes.BRUIT -> alerter(16, "alertes", "Bruit détecté", h, ouverture)
-                Alertes.PANNE -> alerter(11, "alertes", "La caméra est en panne", h)
-                Alertes.DEBRANCHE -> alerter(12, "alertes", "Alimentation de la caméra coupée", h)
-                Alertes.REBRANCHE -> alerter(12, "infos", "Alimentation de la caméra rétablie", h)
-                Alertes.BATTERIE -> alerter(13, "alertes", "Batterie de la caméra faible", h)
-                Alertes.CRITIQUE -> alerter(13, "alertes", "Batterie de la caméra presque vide", h)
-                Alertes.MASQUEE -> alerter(18, "alertes", MASQUEE, h)
-                Alertes.STOCKAGE -> alerter(19, "alertes", "Une vidéo n'a pas pu être enregistrée", h)
-                Alertes.PLACE -> alerter(20, "alertes", "La caméra n'a presque plus de place", h)
-                Alertes.CHALEUR -> alerter(14, "alertes", "La caméra chauffe trop : mettez-la à l'ombre", h)
-                Alertes.ARME -> alerter(15, "infos", "Surveillance armée", h)
-                Alertes.DESARME -> alerter(15, "infos", "Surveillance désarmée", h)
+        private fun recu(instance: String, e: JSONObject) = Recu.creer(e.getLong("heure"), e.getString("type"), e.optString("objet"), e.optString("sorte"), instance, e.optLong("numero"), e.optString("clip"))
+
+        /** Range toutes les alertes, et les photos de celles que la notification ne montre pas. */
+        private fun ranger(instance: String, l: List<JSONObject>, illustrees: Set<JSONObject>) {
+            val h = Historiques.de(this@Ecoute, id)
+            try { h.ajouter(l.mapNotNull { recu(instance, it) }) } catch (e: Exception) { Log.w(TAG, "Historique non ecrit", e); return }
+            val autres = l.filter { it !in illustrees && it.optBoolean("image") }.mapNotNull { recu(instance, it) }
+            if (autres.isEmpty()) return
+            val r = Reglages(this@Ecoute, id)
+            val jeton = r.acces()?.first ?: return
+            thread(name = "photos") {
+                try { for (x in autres) Liaison(route.adresse(), r.empreinte).miniature(instance, x.numero, jeton)?.let { h.illustrer(x, it) } }
+                catch (e: Exception) { Log.w(TAG, "Photos de l'historique non recues : ${e.javaClass.simpleName}") }
             }
         }
 
@@ -269,13 +261,10 @@ class Ecoute : Service() {
         private val dernieres = java.util.concurrent.ConcurrentHashMap<Int, String>()
 
         /** L'alerte est deja affichee : la miniature s'y ajoute ensuite, sans nouvelle sonnerie. */
-        private fun illustrer(type: String, t: Long, instance: String, numero: Long, image: Boolean, objet: String, sorte: String, nombre: Int, ouverture: String) {
-            val (note, titre) = when (type) {
-                Alertes.MOUVEMENT -> ident(type, objet) to titreMouvement(objet, sorte)
-                Alertes.BRUIT -> 16 to "Bruit détecté"
-                Alertes.MASQUEE -> 18 to MASQUEE
-                else -> return
-            }
+        private fun illustrer(type: String, t: Long, instance: String, numero: Long, image: Boolean, objet: String, sorte: String, nombre: Int, ouverture: String, recu: Recu?) {
+            if (type != Alertes.MOUVEMENT && type != Alertes.BRUIT && type != Alertes.MASQUEE) return
+            val note = ident(type, objet)
+            val titre = Recu.titre(type, objet, sorte) ?: return
             val cle = "$instance/$numero"
             dernieres[note] = cle
             if (!image) return
@@ -291,6 +280,7 @@ class Ecoute : Service() {
                         val o = Liaison(route.adresse(), r.empreinte).miniature(instance, numero, jeton) ?: break
                         val b = BitmapFactory.decodeByteArray(o, 0, o.size) ?: break
                         photos.put(cle, b)
+                        try { recu?.let { Historiques.de(this@Ecoute, id).illustrer(it, o) } } catch (e: Exception) { Log.w(TAG, "Photo non gardee", e) }
                         // Alerte remplacee, ou deja effacee par l'utilisateur.
                         if (detruit || dernieres[note] != cle || notes.activeNotifications.none { it.id == note && it.tag == id }) break
                         val h = detail(t, nombre)
@@ -353,7 +343,6 @@ class Ecoute : Service() {
         /** Photos des dernieres alertes, en memoire vive seulement : la notification touchee s'ouvre dessus sans attendre la camera. */
         val photos = android.util.LruCache<String, Bitmap>(20)
         private const val TAG = "SentinelleAlertes"
-        private const val MASQUEE = "Caméra masquée, déplacée ou sans lumière"
         private const val TOUT = "tout"
         private val MISE_A_JOUR = Any()
         private val suivis = java.util.concurrent.ConcurrentHashMap<String, Suivi>()

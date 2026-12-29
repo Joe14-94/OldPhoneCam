@@ -12,6 +12,7 @@ Seule la dernière version publiée est corrigée.
 
 - **Liaison :** TLS 1.2 ou 1.3. La clé est créée sur la caméra et son empreinte est vérifiée par Alertes.
 - **Vidéos :** chiffrées sur la caméra. La phrase secrète n'y est pas conservée.
+- **Historique d'Alertes :** alertes et photos gardées 30 jours sur le téléphone qui les reçoit, chiffrées par une clé d'Android. Aucune phrase secrète n'est demandée : toute personne qui utilise ce téléphone déverrouillé peut les voir.
 - **Accès :** QR code à usage unique valable dix minutes, ou phrase secrète avec attente croissante après cinq échecs.
 - **À distance :** service caché Tor réservé aux clés des téléphones reliés.
 

@@ -22,6 +22,7 @@ import android.text.InputType
 import android.view.WindowManager
 import android.widget.TextView
 import local.sentinelle.camera.coeur.Coffre
+import local.sentinelle.camera.coeur.Charge
 import local.sentinelle.camera.coeur.Invitation
 import local.sentinelle.camera.coeur.Invitations
 import local.sentinelle.commun.Explications
@@ -42,6 +43,8 @@ class Ecran : Activity() {
     /** QR code affiche : cle des videos, gardee seulement tant que cet ecran est ouvert. */
     private var cleVideos: ByteArray? = null
     private var invitation: Invitation? = null
+    /** Change des que l'ecran est quitte : une phrase verifiee trop tard n'affiche pas de QR code. */
+    private var visite = 0
 
     override fun onCreate(etat: Bundle?) {
         super.onCreate(etat)
@@ -51,7 +54,7 @@ class Ecran : Activity() {
 
     override fun onResume() { super.onResume(); if (!creation && !saisie) afficher() }
 
-    override fun onStop() { if (cleVideos != null) { oublierCle(); lecture = null; saisie = false }; super.onStop() }
+    override fun onStop() { visite++; if (cleVideos != null) { oublierCle(); lecture = null; saisie = false }; super.onStop() }
     override fun onDestroy() { oublierCle(); super.onDestroy() }
 
     private fun oublierCle() {
@@ -131,7 +134,12 @@ class Ecran : Activity() {
         val micro = checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         val reprise = !Settings.canDrawOverlays(this)
         val veille = !getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        if (!Veille.chargeLimitee(this)) {
+        val charge = Veille.charge(this)
+        if (charge == Charge.ECHEC) {
+            page.carte("Protégez la batterie")
+            page.pastille("● La limite de charge ne fonctionne pas", Page.Ton.ALERTE)
+            page.texte("Le réglage root est lancé, mais le téléphone refuse sa commande : la batterie peut dépasser la limite. Redémarrez le téléphone. Si ce message revient, utilisez une prise programmable.")
+        } else if (charge == Charge.ABSENTE) {
             page.carte("Protégez la batterie")
             page.pastille("● Réglage de charge root non détecté", Page.Ton.ALERTE)
             page.texte("Branché en permanence, ce téléphone peut voir sa batterie gonfler. L'application ne limite pas la charge elle-même. Il faut un téléphone rooté et un réglage propre à son modèle, à installer à part. Sinon, suivez les autres conseils.")
@@ -209,6 +217,7 @@ class Ecran : Activity() {
         page.principal("Continuer") { b ->
             val coffre = reglages.coffre() ?: return@principal
             val ouvert = lecture
+            val v = visite
             b.isEnabled = false
             message.text = "Vérification… Jusqu'à une minute sur un téléphone lent."
             val phrase = c.text.toString()
@@ -219,7 +228,11 @@ class Ecran : Activity() {
                 // Ralentit les essais a la main.
                 if (!juste) Thread.sleep(2_000)
                 runOnUiThread {
-                    if (isDestroyed || lecture !== ouvert || !juste) { cle.fill(0); message.text = "Phrase secrète incorrecte."; b.isEnabled = true }
+                    if (isDestroyed || lecture !== ouvert || v != visite || !juste) {
+                        cle.fill(0); b.isEnabled = true
+                        message.text = if (juste) "L'écran a été quitté pendant la vérification. Saisissez de nouveau la phrase." else "Phrase secrète incorrecte."
+                        if (juste) c.text.clear()
+                    }
                     else { c.text.clear(); montrerQr(cle) }
                 }
             }

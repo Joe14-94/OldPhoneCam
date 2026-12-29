@@ -421,6 +421,12 @@ class AlertesTest {
         val a = Alertes().apply { ajouter(Alertes.PANNE) }
         assertTrue("panne" in a.attendre("autre", 999, 50))
     }
+    @Test fun `deux redemarrages sans alerte ne renvoient pas les anciennes`() {
+        val f = java.io.File.createTempFile("alertes", ".txt").apply { delete(); deleteOnExit() }
+        val a = Alertes(garde = f).apply { ajouter(Alertes.PANNE) }
+        val b = Alertes(garde = f); assertFalse("panne" in b.attendre(a.instance, 1, 0))
+        val c = Alertes(garde = f); assertFalse("panne" in c.attendre(b.instance, 1, 0)); assertTrue("panne" in c.attendre("-", 0, 0))
+    }
     @Test fun `les mouvements rapproches sont regroupes`() {
         var t = 0L
         val a = Alertes(monotone = { t })
@@ -911,5 +917,18 @@ class ServeurTest {
         while (!File("build/demo-video").delete() && System.nanoTime() < fin) Thread.sleep(200)
         "$souche-p".let { clips.ajouter(it, c.chiffrerClip(it, video), null, photo = photo?.let { p -> c.chiffrerPhoto(it, p) }) }
         Thread.sleep(maxOf(0, (fin - System.nanoTime()) / 1_000_000)); s.arreter()
+    }
+}
+
+class ReglagesHonnetesTest {
+    @Test fun `le son coupe ne signale rien, meme sature, et le fond reste suivi`() {
+        val d = DetecteurSon(); repeat(60) { assertFalse(d.analyser(-50f, null)) }
+        repeat(30) { assertFalse(d.analyser(-1f, null, 0f)) }; assertTrue(d.fond > -50f)
+        repeat(400) { d.analyser(-50f, null) }; assertFalse(d.analyser(-50f, 20f)); assertTrue(d.analyser(-10f, 20f, 0f))
+    }
+    @Test fun `la limite de charge n'est dite active que si la commande est acceptee`() {
+        assertEquals(Charge.ACTIVE, Charge.lire("1:1000", "1:1000", 1100)); assertEquals(Charge.ECHEC, Charge.lire("1:1000", "0:1000", 1100))
+        assertEquals(Charge.NON_CONFIRMEE, Charge.lire("1:1000", null, 1100)); assertEquals(Charge.NON_CONFIRMEE, Charge.lire("1:5000", "1:1000", 5000))
+        assertEquals(Charge.ABSENTE, Charge.lire(null, "1:1000", 1100)); assertEquals(Charge.ABSENTE, Charge.lire("1:1000", "1:1000", 5000))
     }
 }

@@ -5,9 +5,10 @@ SCRIPT=$1
 T=/data/local/tmp/batterie_test
 rm -rf $T
 mkdir -p $T/psy/battery $T/psy/usb
-export PSY=$T/psy DOSSIER=$T/etat VERROU_ON=$T/on VERROU_OFF=$T/off INTERVALLE=1 PUBLIER="sh $T/publier"
+export PSY=$T/psy DOSSIER=$T/etat VERROU_ON=$T/on VERROU_OFF=$T/off INTERVALLE=1 PUBLIER="sh $T/publier" PUBLIER_CHARGE="sh $T/publier_charge"
 B=$PSY/battery
 echo "echo \$1 > $T/secteur" > $T/publier
+echo "echo \$1 > $T/charge" > $T/publier_charge
 echo 0 > $B/input_suspend; echo 1 > $PSY/usb/present
 isole() {
   obtenu=$(cat $B/input_suspend)
@@ -15,6 +16,10 @@ isole() {
 }
 secteur() {
   obtenu=$(cut -d: -f1 $T/secteur)
+  if [ "$obtenu" = "$2" ]; then echo "OK     $1"; else echo "ECHEC  $1 (attendu $2, obtenu $obtenu)"; echecs=$((echecs + 1)); fi
+}
+charge() {
+  obtenu=$(cut -d: -f1 $T/charge)
   if [ "$obtenu" = "$2" ]; then echo "OK     $1"; else echo "ECHEC  $1 (attendu $2, obtenu $obtenu)"; echecs=$((echecs + 1)); fi
 }
 echecs=0
@@ -28,7 +33,7 @@ verifier() {
 
 echo 99 > $B/capacity; echo 290 > $B/temp; echo 1 > $B/charging_enabled; echo 1 > $PSY/usb/online
 sh $SCRIPT start
-verifier "99 % : charge coupee" 0; isole "99 % : prise isolee" 1; secteur "99 % : cable vu" 1
+verifier "99 % : charge coupee" 0; isole "99 % : prise isolee" 1; secteur "99 % : cable vu" 1; charge "99 % : commande acceptee" 1
 echo 61 > $B/capacity; verifier "61 % en descente : charge coupee" 0; isole "61 % : prise toujours isolee" 1
 echo 0 > $PSY/usb/present; verifier "cable retire : charge coupee" 0; isole "cable retire : prise liberee" 0; secteur "cable retire : signale" 0
 echo 1 > $PSY/usb/present; echo 62 > $B/capacity; verifier "62 % : charge coupee" 0; isole "62 % : sous le seuil, prise utilisee" 0; secteur "cable remis : signale" 1
@@ -53,6 +58,10 @@ case $(sh $SCRIPT status) in INACTIF*) echo "OK     mesure illisible : script ar
 sh $SCRIPT stop > /dev/null
 unset HAUT
 echo 100 > $B/capacity; echo 290 > $B/temp; sh $SCRIPT start; verifier "reglage normal, 100 % : charge coupee" 0; isole "reglage normal, 100 % : prise jamais isolee" 0
+sh $SCRIPT stop > /dev/null
+# Commande ecrite mais sans effet : /dev/null accepte tout et ne rend rien.
+rm $B/charging_enabled; ln -s /dev/null $B/charging_enabled
+sh $SCRIPT start > /dev/null; sleep 5; charge "commande sans effet : signalee" 0
 sh $SCRIPT stop > /dev/null
 rm -rf $T
 echo "Echecs : $echecs"

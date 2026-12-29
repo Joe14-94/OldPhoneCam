@@ -156,6 +156,10 @@ class Ecran : Activity() {
             Suivie(id, etat, desarmee).also(::rafraichir)
         }
 
+        page.carte("Historique des alertes")
+        page.texte("Toutes les alertes reçues, avec leur photo. Lisible même si la caméra est injoignable.")
+        page.second("Voir l'historique") { startActivity(Intent(this, Journal::class.java)) }
+
         val notifications = Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         val veille = !getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         val droits = !packageManager.isAutoRevokeWhitelisted
@@ -217,7 +221,7 @@ class Ecran : Activity() {
         page.principal("Retour") { fermerReglages() }
         page.discret("Oublier cette caméra", danger = true) {
             AlertDialog.Builder(this).setTitle("Oublier « ${r.nom} » ?")
-                .setMessage("Ce téléphone ne recevra plus ses alertes. Pour la relier de nouveau, il faudra un nouveau QR code ou la phrase secrète.")
+                .setMessage("Ce téléphone ne recevra plus ses alertes, et son historique est effacé. Pour la relier de nouveau, il faudra un nouveau QR code ou la phrase secrète.")
                 .setPositiveButton("Oublier") { _, _ -> oublier(r) }.setNegativeButton("Annuler", null).show()
         }
     }
@@ -373,6 +377,7 @@ class Ecran : Activity() {
     private fun oublier(r: Reglages) {
         val acces = r.acces()
         val l = liaisonAvec(r.id)
+        val historique = Historiques.de(this, r.id)
         // Le suivi s'arrete d'abord : le refus attendu de la camera ne doit pas declencher d'alerte.
         Cameras.retirer(this, r.id)
         Ecoute.lancer(this)
@@ -382,6 +387,7 @@ class Ecran : Activity() {
         thread {
             // La camera cesse aussi de reconnaitre ce telephone, si elle repond vite : une camera eteinte ne doit pas bloquer l'ecran.
             if (acces != null) thread(name = "revocation") { try { l.revoquer(acces.first) } catch (_: Exception) {} }.join(20_000)
+            historique.effacer()
             Cameras.effacer(this, r.id)
             runOnUiThread { occupe = false; CookieManager.getInstance().removeAllCookies(null); if (!isDestroyed) afficher() }
         }

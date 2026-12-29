@@ -28,6 +28,7 @@ import local.sentinelle.camera.coeur.Alertes
 import local.sentinelle.camera.coeur.Alimentation
 import local.sentinelle.camera.coeur.Appareil
 import local.sentinelle.camera.coeur.Chaleur
+import local.sentinelle.camera.coeur.Charge
 import local.sentinelle.camera.coeur.Clips
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Coin
@@ -209,7 +210,7 @@ class Veille : Service(), Appareil {
         l += "Place réservée" to "${"%.1f".format(k.videos / 1e9)} Go de vidéos, ${"%.1f".format(k.archives / 1e9)} Go d'archives"
         l += "Batterie" to "${b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)} %, ${(b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10} °C, " + if (secteur(b)) "sur secteur" else "débranchée"
         l += "Chaleur" to when (chaleur.palier) { 0 -> "normale"; 1 -> "élevée : analyses espacées"; else -> "forte : analyses espacées, une seule caméra" }
-        l += "Limite de charge" to if (chargeLimitee()) "active (réglage root d'OldPhoneCam)" else "réglage root d'OldPhoneCam absent"
+        l += "Limite de charge" to charge(this).texte
         l += "Clé de la caméra" to when (Certificat.materiel()) { true -> "dans un composant protégé du téléphone"; false -> "gardée par Android, sans composant protégé"; null -> "gardée par Android" }
         l += "Accès par Tor" to if (accesTor.cles().isEmpty()) "fermé : aucun téléphone relié" else tor?.etat?.substringBefore(' ').let { if (it == "100%") "prêt" else "en préparation ($it)" }
         l += "Reprise automatique" to if (Settings.canDrawOverlays(this)) "autorisée" else "non autorisée"
@@ -217,8 +218,6 @@ class Veille : Service(), Appareil {
         l += "Mise en veille" to if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) "OldPhoneCam en est dispensée" else "Android peut endormir OldPhoneCam"
         return l
     }
-
-    private fun chargeLimitee() = chargeLimitee(this)
 
     /** « modele <image JPEG en base64> » : essaie la reconnaissance sur une image fournie, jamais sur celles des cameras. */
     private fun essayerModele(base64: String, w: PrintWriter) = try {
@@ -357,8 +356,9 @@ class Veille : Service(), Appareil {
         private const val TAG = "Sentinelle"
         /** Service actif, pour l'ecran de diagnostic. */
         @Volatile var enCours: Veille? = null; private set
-        /** Le script root publie regulierement l'etat de la prise : c'est la preuve qu'il tourne. */
-        fun chargeLimitee(c: Context) = Secteur.lire(Settings.Global.getString(c.contentResolver, "sentinelle_secteur"), System.currentTimeMillis() / 1000) != null
+        /** Le script root publie regulierement l'etat de la prise, et si sa derniere commande de charge a ete acceptee. */
+        fun charge(c: Context) = Charge.lire(Settings.Global.getString(c.contentResolver, "sentinelle_secteur"),
+            Settings.Global.getString(c.contentResolver, "sentinelle_charge"), System.currentTimeMillis() / 1000)
         fun lancer(c: Context) { c.startForegroundService(Intent(c, Veille::class.java)) }
     }
 }

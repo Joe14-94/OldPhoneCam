@@ -1142,8 +1142,10 @@ $('parler').addEventListener('click', async () => {
   if (direct) { arreterVoix('Micro coupé.'); return; }
   if (!navigator.mediaDevices) { $('voix').textContent = 'Ce navigateur ne donne pas accès au micro.'; return; }
   $('parler').disabled = true;
+  let flux = null;
   try {
-    const flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (document.hidden) throw new Error('page quittée');
     const contexte = new AudioContext(), source = contexte.createMediaStreamSource(flux), noeud = contexte.createScriptProcessor(4096, 1, 1);
     const d = direct = { flux, contexte, attente: 0, suite: Promise.resolve() };
     const pas = contexte.sampleRate / 16000;
@@ -1171,7 +1173,7 @@ $('parler').addEventListener('click', async () => {
     d.fin = setTimeout(() => arreterVoix('Micro coupé après deux minutes.'), 120000);
     $('parler').textContent = 'Arrêter de parler'; $('parler').setAttribute('aria-pressed', 'true');
     $('voix').textContent = 'Parlez : on vous entend sur place.';
-  } catch (e) { arreterVoix(e.name === 'NotAllowedError' ? 'Micro refusé : autorisez-le pour parler.' : 'Micro indisponible.'); }
+  } catch (e) { flux?.getTracks().forEach(p => p.stop()); arreterVoix(e.name === 'NotAllowedError' ? 'Micro refusé : autorisez-le pour parler.' : 'Micro indisponible.'); }
   finally { $('parler').disabled = false; }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && direct) arreterVoix('Micro coupé.'); });

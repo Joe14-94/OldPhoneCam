@@ -61,7 +61,7 @@ L'application s'appelait « Sentinelle » : ce nom reste dans les identifiants t
 
 - Une personne ou un véhicule peut ne pas être reconnu, surtout de nuit ou de loin.
 - Le type de véhicule est indicatif : le modèle confond parfois voiture et camion.
-- Une seule caméra par application Alertes.
+- Au plus 8 caméras par application Alertes.
 - La phrase secrète ne peut pas être changée. Sans elle et sans téléphone relié, les vidéos sont perdues.
 - Tous les téléphones reliés ont les mêmes droits et la même clé de lecture.
 - Certaines marques arrêtent les applications ouvertes longtemps.

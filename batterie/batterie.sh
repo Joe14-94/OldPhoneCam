@@ -4,6 +4,7 @@
 # Isoler la prise (input_suspend) au-dessus de HAUT % est DESACTIVE (101) : essai du 28/12/2026 sur le Mi 8,
 # le port USB se declare vide en 10 s et ne revient pas sans rebrancher le cable ; la batterie se vide.
 # Publie aussi la presence reelle du cable (sentinelle_secteur) : charge coupee, Android se croit debranche.
+# et si le telephone a accepte la derniere commande de charge (sentinelle_charge).
 # Usage (root) : sh batterie.sh start | stop | status | run
 # A l'arret normal, la charge d'origine est retablie (charging_enabled=1).
 
@@ -22,6 +23,7 @@ VERROU_OFF=${VERROU_OFF:-/sys/power/wake_unlock}
 CMD_CHARGE=$PSY/battery/charging_enabled
 CMD_ISOLE=$PSY/battery/input_suspend
 PUBLIER=${PUBLIER:-settings put global sentinelle_secteur}
+PUBLIER_CHARGE=${PUBLIER_CHARGE:-settings put global sentinelle_charge}
 PIDF=$DOSSIER/pid
 JOURNAL=$DOSSIER/journal.csv
 NOM_VERROU=batterie_40_60
@@ -87,6 +89,7 @@ surveiller() {
   echecs=0
   tour=0
   dernier=
+  dit=
   noter demarrage
   while :; do
     niveau=$(lire $PSY/battery/capacity)
@@ -123,7 +126,12 @@ surveiller() {
         echo $NOM_VERROU > $VERROU_OFF 2>/dev/null
       fi
 
-      regler_charge $cible || evt=ERREUR_ecriture
+      obei=1
+      regler_charge $cible || { evt=ERREUR_ecriture; obei=0; }
+      if [ $obei != "$dit" ] || [ $((tour % LOG_TOUS)) = 0 ]; then
+        $PUBLIER_CHARGE $obei:$(date +%s) > /dev/null 2>&1
+        dit=$obei
+      fi
       if [ "$cible$evt" != "$dernier" ] || [ $((tour % LOG_TOUS)) = 0 ]; then noter $evt; fi
       dernier=$cible$evt
     else

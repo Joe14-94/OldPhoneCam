@@ -1,5 +1,21 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.22.0
+
+### Améliorations
+
+- **Historique des alertes :** Alertes garde 30 jours d'alertes avec leurs photos, triables par type et par caméra, lisibles même si la caméra est injoignable.
+
+### Corrections
+
+- **Notifications :** un mouvement sans personne ni véhicule ne remplace plus la notification d'une personne.
+- **Son coupé :** un choc très fort ne déclenche plus d'alerte quand la détection du bruit est coupée.
+- **Anciennes alertes :** elles ne reviennent plus après deux redémarrages de la caméra.
+- **Limite de charge :** la caméra signale un réglage root lancé mais sans effet. Il faut le réglage `batterie/` de cette version.
+- **QR code :** il ne s'affiche plus si l'écran est quitté pendant la vérification de la phrase secrète.
+- **Maisons masquées :** une image prise juste avant un changement de masque n'est plus utilisée pour une photo.
+- **Parler en direct :** le micro du téléphone est libéré si la liaison ne démarre pas.
+
 ## 0.21.2
 
 ### Corrections

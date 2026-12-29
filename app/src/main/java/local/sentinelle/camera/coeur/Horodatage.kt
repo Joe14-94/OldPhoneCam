@@ -51,3 +51,20 @@ object Secteur {
         return m[0] == "1"
     }
 }
+
+/** Limite de charge reglee par le script root. Le script peut tourner sans que le telephone lui obeisse. */
+enum class Charge(val texte: String) {
+    ABSENTE("réglage root d'OldPhoneCam absent"),
+    /** Script d'avant la version 0.22.0 : il ne dit pas si sa commande est acceptee. */
+    NON_CONFIRMEE("réglage root lancé, effet non confirmé"),
+    ACTIVE("active : dernière commande acceptée par le téléphone"),
+    ECHEC("en échec : le téléphone refuse la commande");
+
+    companion object {
+        /** Deux textes « 1:secondes » : presence du cable, puis commande acceptee. */
+        fun lire(secteur: String?, commande: String?, maintenantS: Long): Charge = when {
+            Secteur.lire(secteur, maintenantS) == null -> ABSENTE
+            else -> when (Secteur.lire(commande, maintenantS)) { null -> NON_CONFIRMEE; true -> ACTIVE; false -> ECHEC }
+        }
+    }
+}

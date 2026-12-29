@@ -430,9 +430,12 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val vue = tournee.suivante(detecteur.groupes, L_VUE, H_VUE)
         val mobiles = detecteur.mobiles
         val instant = instantUs
+        val n = ouverture
         reconnaissance.chercher(image, L_VUE, H_VUE, vue, Math.floorMod(rotation(), 360)) { r ->
             h.post {
                 rechercheEnCours = false
+                // Camera rouverte entre-temps : cette image peut dater d'avant un nouveau masque.
+                if (n != ouverture) return@post
                 if (r == null) { if (clip != null) alerterMouvement(t) }
                 else {
                     dernierResultat = SystemClock.elapsedRealtime()
@@ -451,10 +454,11 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val vue = Carre.autour(detecteur.piste, L_VUE, H_VUE)
         val mobiles = detecteur.mobiles
         val instant = instantUs
+        val n = ouverture
         reconnaissance.chercher(image, L_VUE, H_VUE, vue, Math.floorMod(rotation(), 360)) { r ->
             h.post {
                 rechercheEnCours = false
-                if (r == null || session == null) return@post
+                if (r == null || session == null || n != ouverture) return@post
                 dernierResultat = SystemClock.elapsedRealtime()
                 val o = suivi.retenir(r, mobiles, vue, t) ?: return@post
                 if (!pisteur.confirmer(o, t) && !suivi.avance(o)) return@post
