@@ -131,6 +131,8 @@ class Ecran : Activity() {
         page.entete("OldPhoneCam Alertes", "Version ${Installation.nom(this)}")
         val commun = Commun(this)
         val ici = CameraLocale.chercher(this)
+        // En premier : c'est ici que mene la notification d'une nouvelle version.
+        if (cameras.isNotEmpty() && !ajout) nouvelleVersion(cameras)
         if (ici != null && !ajout) {
             page.carte("Caméra de ce téléphone")
             page.texte("Réglez la surveillance et regardez les enregistrements ici même.")
@@ -176,7 +178,6 @@ class Ecran : Activity() {
             page.second("Relier une autre caméra") { ajout = true; page.haut(); afficher() }
         }
 
-        nouvelleVersion(cameras)
         miseAJour { cameras.map(::liaisonAvec) }
         page.second(if (commun.versions) "Ne plus chercher les versions sur GitHub" else "Chercher les versions sur GitHub chaque jour") { commun.versions = !commun.versions; afficher() }
         page.second("Comment la connexion est protégée") { securite() }
@@ -394,7 +395,6 @@ class Ecran : Activity() {
         montree = p?.nom
         if (p == null) return
         page.carte("Version ${p.nom} disponible")
-        if (p.synthese.isNotEmpty()) page.texte(p.synthese)
         val suivi = page.texte("1. Touchez « Mettre à jour » : ce téléphone envoie la nouvelle version ${if (cameras.size > 1) "à chaque caméra" else "à la caméra"}.\n2. Alertes se met à jour ensuite, en quelques minutes. Si Android demande une confirmation, ouvrez la notification.")
         page.principal("Mettre à jour") { b ->
             AlertDialog.Builder(this).setTitle(if (cameras.size > 1) "Mettre à jour les caméras ?" else "Mettre à jour la caméra ?")
@@ -419,6 +419,8 @@ class Ecran : Activity() {
                     }
                 }.setNegativeButton("Annuler", null).show()
         }
+        // Apres le bouton : la liste peut remplir l'ecran.
+        if (p.synthese.isNotEmpty()) page.texte(p.synthese)
     }
 
     /** Version installee, et recherche automatique d'une nouvelle a chaque ouverture. */

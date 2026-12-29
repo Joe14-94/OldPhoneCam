@@ -1,5 +1,11 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.21.2
+
+### Corrections
+
+- **Accueil d'Alertes :** une nouvelle version et le bouton « Mettre à jour » apparaissent en premier, sans faire défiler l'écran.
+
 ## 0.21.1
 
 ### Corrections
