@@ -1,10 +1,13 @@
 package local.sentinelle.alertes
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Invitation
+import local.sentinelle.camera.coeur.Parc
 import local.sentinelle.camera.coeur.X25519
 import local.sentinelle.camera.coeur.base32
 import local.sentinelle.camera.coeur.depuisHex
@@ -27,8 +30,100 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
-class Reglages(c: Context) {
-    private val p = c.getSharedPreferences("reglages", Context.MODE_PRIVATE)
+/** Un VPN bloque souvent les appareils du Wi-Fi local. */
+@Suppress("DEPRECATION")
+fun vpnActif(c: Context): Boolean = try {
+    val m = c.getSystemService(ConnectivityManager::class.java)
+    m.allNetworks.any { m.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+} catch (_: RuntimeException) { false }
+
+/** Que verifier quand la camera ne repond pas sur le Wi-Fi. */
+fun conseil(c: Context) = if (vpnActif(c)) "Un VPN est actif sur ce téléphone et peut bloquer la liaison : coupez-le, vérifiez que les deux téléphones sont sur le même Wi-Fi, puis réessayez."
+    else "Vérifiez que les deux téléphones sont sur le même Wi-Fi, hors réseau invité, puis réessayez."
+
+/** Raison lisible : les erreurs de reseau d'Android sont en anglais et ne disent pas quoi faire. */
+fun raison(e: Exception, reseau: String): String = when {
+    e is java.net.SocketException || e is java.net.SocketTimeoutException || e is java.net.UnknownHostException ||
+        e is javax.net.ssl.SSLException || e is java.io.EOFException -> reseau
+    e is IOException && e.message.orEmpty().startsWith("unexpected end of stream") -> reseau
+    else -> e.message ?: "erreur inconnue"
+}
+
+/** Cameras suivies par ce telephone. Chacune a ses propres reglages, son acces et sa cle Tor. */
+object Cameras {
+    private fun prefs(c: Context) = c.getSharedPreferences("commun", Context.MODE_PRIVATE)
+    fun fichier(id: String) = if (id == Parc.PREMIERE) "reglages" else "camera-$id"
+
+    @Synchronized
+    fun liste(c: Context): List<String> {
+        val p = prefs(c)
+        if (!p.contains("cameras")) {
+            // Avant la version 0.20.0, une seule camera et tous les reglages dans le meme fichier.
+            val a = c.getSharedPreferences(fichier(Parc.PREMIERE), Context.MODE_PRIVATE)
+            p.edit().putBoolean("versions", a.getBoolean("versions", true)).putBoolean("securiteLue", a.getBoolean("securiteLue", false))
+                .putString("publiee", a.getString("publiee", null)).putString("annoncee", a.getString("annoncee", null))
+                .putLong("chercheeLe", a.getLong("chercheeLe", 0)).putLong("essai", a.getLong("essai", 0))
+                .putString("cameras", if (a.getString("jeton", "").isNullOrEmpty()) "" else Parc.PREMIERE).commit()
+        }
+        return Parc.lire(p.getString("cameras", ""))
+    }
+
+    private fun garder(c: Context, l: List<String>) { prefs(c).edit().putString("cameras", l.joinToString(",")).commit() }
+
+    fun avecEmpreinte(c: Context, empreinte: String) = liste(c).firstOrNull { Reglages(c, it).empreinte == empreinte }
+
+    /** Reglages d'une camera en cours d'appairage : les autres ne sont pas touchees, meme en cas d'echec. */
+    @Synchronized
+    fun preparer(c: Context, empreinte: String?): Reglages {
+        val l = liste(c)
+        val meme = empreinte?.let { avecEmpreinte(c, it) }
+        if (meme == null && l.size >= Parc.MAXIMUM) throw IOException("ce téléphone suit déjà ${Parc.MAXIMUM} caméras. Oubliez-en une d'abord.")
+        // Restes d'un appairage interrompu.
+        java.io.File(c.dataDir, "shared_prefs").list()?.filter { it.startsWith("camera-") }?.map { it.removePrefix("camera-").removeSuffix(".xml") }
+            ?.filter { it !in l }?.forEach { effacer(c, it) }
+        val autres = l.map { Reglages(c, it) }
+        return Reglages(c, Coffre.aleatoire(4).hex()).apply {
+            installer(Parc.hote(autres.map { it.hote }), meme?.let { Reglages(c, it).nom } ?: Parc.nom(autres.map { it.nom }))
+        }
+    }
+
+    /** L'appairage a reussi. Rend l'ancienne inscription de la meme camera, desormais remplacee. */
+    @Synchronized
+    fun adopter(c: Context, r: Reglages): String? {
+        val l = liste(c)
+        val avant = l.firstOrNull { it != r.id && Reglages(c, it).empreinte == r.empreinte }
+        garder(c, if (avant == null) l + r.id else l.map { if (it == avant) r.id else it })
+        return avant
+    }
+
+    @Synchronized fun retirer(c: Context, id: String) = garder(c, liste(c) - id)
+    fun effacer(c: Context, id: String) { Reglages(c, id).oublier(); Route.oublier(c, id); if (id != Parc.PREMIERE) c.deleteSharedPreferences(fichier(id)) }
+}
+
+/** Reglages de ce telephone, quelle que soit la camera. */
+class Commun(c: Context) {
+    init { Cameras.liste(c) }
+    private val p = c.getSharedPreferences("commun", Context.MODE_PRIVATE)
+    /** Derniere version essayee : un refus ne doit pas provoquer un nouvel essai a chaque connexion. */
+    var essai: Long get() = p.getLong("essai", 0); set(v) { p.edit().putLong("essai", v).apply() }
+    /** Recherche quotidienne des nouvelles versions sur GitHub. */
+    var versions: Boolean get() = p.getBoolean("versions", true); set(v) { p.edit().putBoolean("versions", v).apply() }
+    var publiee: String? get() = p.getString("publiee", null); set(v) { p.edit().putString("publiee", v).apply() }
+    var synthese: String get() = p.getString("synthese", "")!!; set(v) { p.edit().putString("synthese", v).apply() }
+    var chercheeLe: Long get() = p.getLong("chercheeLe", 0); set(v) { p.edit().putLong("chercheeLe", v).apply() }
+    var annoncee: String? get() = p.getString("annoncee", null); set(v) { p.edit().putString("annoncee", v).apply() }
+
+    var securiteLue: Boolean get() = p.getBoolean("securiteLue", false); set(v) { p.edit().putBoolean("securiteLue", v).apply() }
+}
+
+/** Reglages et acces d'une camera. */
+class Reglages(c: Context, val id: String) {
+    private val p = c.getSharedPreferences(Cameras.fichier(id), Context.MODE_PRIVATE)
+    /** Nom choisi sur ce telephone : la camera ne le connait pas. */
+    var nom: String get() = p.getString("nom", null) ?: "Caméra 1"; set(v) { p.edit().putString("nom", v).apply() }
+    /** Adresse locale 127.0.0.x du relais, propre a cette camera. */
+    val hote: Int get() = p.getInt("hote", 1)
+    fun installer(hote: Int, nom: String) { p.edit().clear().putInt("hote", hote).putString("nom", nom).commit() }
     var adresse: String get() = p.getString("adresse", "")!!; set(v) { p.edit().putString("adresse", v).apply() }
     val empreinte: String get() = p.getString("empreinte", "")!!
     val jeton: String get() = p.getString("jeton", "")!!
@@ -36,14 +131,6 @@ class Reglages(c: Context) {
     fun jumeler(adresse: String, empreinte: String, jeton: String) {
         p.edit().putString("adresse", adresse).putString("empreinte", empreinte).putString("jeton", jeton).remove("lu").remove("refuse").commit()
     }
-    /** Derniere version essayee : un refus ne doit pas provoquer un nouvel essai a chaque connexion. */
-    var essai: Long get() = p.getLong("essai", 0); set(v) { p.edit().putLong("essai", v).apply() }
-    /** Recherche quotidienne des nouvelles versions sur GitHub. */
-    var versions: Boolean get() = p.getBoolean("versions", true); set(v) { p.edit().putBoolean("versions", v).apply() }
-    var publiee: String? get() = p.getString("publiee", null); set(v) { p.edit().putString("publiee", v).apply() }
-    var chercheeLe: Long get() = p.getLong("chercheeLe", 0); set(v) { p.edit().putLong("chercheeLe", v).apply() }
-    var annoncee: String? get() = p.getString("annoncee", null); set(v) { p.edit().putString("annoncee", v).apply() }
-
     /** La camera ne reconnait plus ce telephone. Prevenir une fois suffit. */
     var refuse: Boolean get() = p.getBoolean("refuse", false); set(v) { p.edit().putBoolean("refuse", v).commit() }
     fun oublier() { p.edit().clear().commit() }
@@ -51,11 +138,10 @@ class Reglages(c: Context) {
     /** « instance/numero » de la derniere alerte affichee, ou null au premier contact. */
     var lu: String? get() = p.getString("lu", null); set(v) { p.edit().putString("lu", v).commit() }
 
-    var securiteLue: Boolean get() = p.getBoolean("securiteLue", false); set(v) { p.edit().putBoolean("securiteLue", v).apply() }
     var port: Int get() = p.getInt("port", 0); set(v) { p.edit().putInt("port", v).apply() }
     /** Acces a distance recu dans un QR code, utilisable avant meme d'avoir joint la camera. */
     fun preparer(i: Invitation) {
-        p.edit().clear().putBoolean("securiteLue", true).putString("adresse", i.adresse).putString("empreinte", i.empreinte.hex())
+        p.edit().putString("adresse", i.adresse).putString("empreinte", i.empreinte.hex())
             .putString("torAdresse", i.torAdresse).apply { i.torPrive?.let { putString("torPrive", it.hex()) } }.commit()
     }
     val torAdresse: String get() = p.getString("torAdresse", "")!!

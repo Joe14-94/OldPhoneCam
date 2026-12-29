@@ -97,20 +97,73 @@ data class Carre(val x: Int, val y: Int, val cote: Int) {
     }
 }
 
+/** Parties de l'image a analyser a tour de role : chaque endroit qui bouge, et l'image entiere une fois sur deux. */
+class Tournee {
+    private var tour = 0
+    fun suivante(groupes: List<Cadre>, largeur: Int, hauteur: Int): Carre {
+        val n = tour++
+        return if (groupes.isEmpty() || n % 2 == 1) Carre.entier(largeur, hauteur) else Carre.autour(groupes[n / 2 % groupes.size], largeur, hauteur)
+    }
+    fun recommencer() { tour = 0 }
+}
+
+/**
+ * Petits mouvements, comme une voiture au loin : le modele decide seul s'il faut enregistrer. Un vehicule doit en plus s'etre deplace,
+ * sinon une branche devant une voiture garee suffirait. Un feuillage agite pendant des heures n'est plus analyse que de temps en temps.
+ */
+class Pisteur {
+    private var debut = 0L
+    private var dernier = -SILENCE - 1
+    private val passes = ArrayDeque<Pair<Long, Objet>>()
+
+    /** Rend la duree minimale entre deux analyses. [palier] : chaleur. */
+    fun pas(t: Long, palier: Int): Long {
+        if (t - dernier > SILENCE) debut = t
+        dernier = t
+        val age = t - debut
+        return when { palier > 0 -> if (age < 4_000) 1_500 else 5_000; age < 4_000 -> 500; age < 30_000 -> 1_500; else -> 4_000 }
+    }
+
+    fun confirmer(o: Objet, t: Long): Boolean {
+        while (passes.isNotEmpty() && t - passes.first().first > MEMOIRE) passes.removeFirst()
+        fun centre(c: Cadre) = c.x + c.l / 2 to c.y + c.h / 2
+        val (x, y) = centre(o.zone)
+        val bouge = o.genre == Genre.PERSONNE || passes.any { (_, p) ->
+            val (a, b) = centre(p.zone)
+            p.genre == o.genre && maxOf(kotlin.math.abs(x - a), kotlin.math.abs(y - b)) >= maxOf(12, minOf(o.zone.l, p.zone.l) / 4) &&
+                // Deux voitures garees cote a cote ne sont pas une voiture qui avance.
+                passes.none { (_, q) -> q.genre == o.genre && q !== p && maxOf(kotlin.math.abs(x - centre(q.zone).first), kotlin.math.abs(y - centre(q.zone).second)) < 6 }
+        }
+        passes.addLast(t to o)
+        return bouge
+    }
+
+    companion object { private const val SILENCE = 5_000L; private const val MEMOIRE = 8_000L }
+}
+
 /** Choisit, parmi les objets reconnus, celui qui bouge vraiment. Une voiture garee pres d'un arbre agite est ignoree. */
 class Suivi(private val largeur: Int, private val hauteur: Int) {
     private class Gare(val zone: Cadre, val debut: Long) { var vues = 1; var absences = 0 }
     private val gares = ArrayList<Gare>()
     private val indices = HashMap<Genre, Long>()
+    @Volatile var vision = Vision.DEFAUT
+    /** Derniers vehicules vus par le modele et raison du choix, sans image ni date. */
+    val bilans = java.util.concurrent.ConcurrentLinkedDeque<String>()
 
     /** [mobiles] : cases en mouvement dans les zones surveillees. [vue] : partie de l'image analysee. */
     fun retenir(objets: List<Objet>, mobiles: BooleanArray, vue: Carre, t: Long): Objet? {
-        val surs = objets.filter { it.score >= SCORE_MIN }
+        val surs = objets.filter { it.score >= vision.scoreMin }
         val immobiles = garer(surs, vue, t)
-        val bougent = surs.filter { it !in immobiles && part(it, mobiles) >= if (it.genre == Genre.PERSONNE) PART_PERSONNE else PART_VEHICULE }
+        avancent = avancer(objets, immobiles, mobiles, t)
+        val bougent = surs.filter { it !in immobiles && (it in avancent || part(it, mobiles) >= if (it.genre == Genre.PERSONNE) PART_PERSONNE else PART_VEHICULE) }
         // Un score moyen doit etre confirme par une seconde image.
-        val retenus = bougent.filter { o -> o.score >= SCORE_NET || indices[o.genre].let { it != null && t - it <= CONFIRMATION } }
+        val retenus = bougent.filter { o -> o.score >= vision.scoreNet || indices[o.genre].let { it != null && t - it <= CONFIRMATION } }
         for (o in bougent) indices[o.genre] = t
+        objets.filter { it.genre == Genre.VEHICULE }.maxByOrNull { it.score }?.let {
+            bilans.addLast("${(it.score * 100).toInt()} %, largeur ${it.zone.l}, place ${it.zone.x + it.zone.l / 2}, mobile ${(part(it, mobiles) * 100).toInt()} % : " + when {
+                it in retenus -> if (it in avancent) "retenu, il avance" else "retenu"; it.score < vision.scoreMin -> "score faible"; it in immobiles -> "gare"; it !in bougent -> "trop peu mobile"; else -> "a confirmer" })
+            while (bilans.size > 12) bilans.removeFirst()
+        }
         return retenus.minWithOrNull(compareBy({ it.genre }, { -it.score }))
     }
 
@@ -120,6 +173,57 @@ class Suivi(private val largeur: Int, private val hauteur: Int) {
         for (y in c.y until c.y + c.h) for (x in c.x until c.x + c.l) if (mobiles[y * Detecteur.COLONNES + x]) n++
         return n.toFloat() / (c.l * c.h)
     }
+
+    private var avancent = emptySet<Objet>()
+    private val vus = ArrayDeque<Pair<Long, List<Objet>>>()
+
+    /** Vrai si ce vehicule, juge a la derniere analyse, a change de place depuis les precedentes. */
+    fun avance(o: Objet) = o in avancent
+
+    /**
+     * Vehicules qui ont change de place d'une analyse a l'autre. Une carrosserie unie change peu de cases, meme en roulant :
+     * la part en mouvement ne suffit pas. Sans mouvement net sur le vehicule, il faut trois places dans le meme sens.
+     */
+    private fun avancer(objets: List<Objet>, immobiles: Set<Objet>, mobiles: BooleanArray, t: Long): Set<Objet> {
+        while (vus.isNotEmpty() && t - vus.first().first > TRAJET) vus.removeFirst()
+        val autos = objets.filter { it.genre == Genre.VEHICULE }
+        val r = HashSet<Objet>()
+        for (o in autos) {
+            // Deja vu ici, ou vu ailleurs et toujours la-bas : ce sont des voitures garees, reconnues tour a tour.
+            if (o in immobiles || vus.any { (_, l) -> l.any { memePlace(it.zone, o.zone) || cache(o.zone, it.zone) } }) continue
+            val avant = vus.flatMap { (q, l) -> l.map { q to it.zone } }.filter { (_, z) -> autos.none { it !== o && commun(it.zone, z) >= TOUJOURS_LA } }
+            for ((q, z) in avant) {
+                val s = sens(z, o.zone)
+                if (s != 0 && part(o, mobiles) >= PART_TRAJET || avant.any { (p, y) -> p < q && (s != 0 && sens(y, z) == s || grandit(y, z) && grandit(z, o.zone)) }) { r.add(o); break }
+            }
+        }
+        vus.addLast(t to autos)
+        return r
+    }
+
+    /** Le cadre rendu par le modele tremble un peu : seul un ecart net compte. */
+    private fun memePlace(a: Cadre, b: Cadre) = commun(a, b) >= TOUJOURS_LA && sens(a, b) == 0 && !grandit(a, b)
+
+    /** Vrai si [a] n'est que la partie visible de [b], par exemple derriere un passant. */
+    private fun cache(a: Cadre, b: Cadre): Boolean {
+        val l = minOf(a.x + a.l, b.x + b.l) - maxOf(a.x, b.x)
+        val h = minOf(a.y + a.h, b.y + b.h) - maxOf(a.y, b.y)
+        return l > 0 && h > 0 && l * h >= 0.85f * a.l * a.h && a.l * a.h <= 0.85f * b.l * b.h
+    }
+
+    /** Sens du deplacement, 0 si aucun. Les deux bords doivent suivre : un vehicule en partie cache n'en deplace qu'un. */
+    private fun sens(a: Cadre, b: Cadre): Int {
+        if (maxOf(a.l, b.l) > 1.6f * minOf(a.l, b.l) || maxOf(a.h, b.h) > 1.6f * minOf(a.h, b.h)) return 0
+        fun axe(debut: Int, fin: Int, taille: Int): Int {
+            val pas = maxOf(12, taille / 8)
+            return if (minOf(debut, fin) >= pas) 1 else if (maxOf(debut, fin) <= -pas) -1 else 0
+        }
+        val x = axe(b.x - a.x, b.x + b.l - a.x - a.l, minOf(a.l, b.l))
+        return if (x != 0) x else 2 * axe(b.y - a.y, b.y + b.h - a.y - a.h, minOf(a.h, b.h))
+    }
+
+    /** Vient vers la camera : plus large et plus haut a la fois. */
+    private fun grandit(a: Cadre, b: Cadre) = b.l > 1.15f * a.l && b.h > 1.15f * a.h && b.l - a.l >= 8 && commun(a, b) > 0
 
     /** Tient a jour les vehicules immobiles, et rend ceux de cette image. */
     private fun garer(objets: List<Objet>, vue: Carre, t: Long): Set<Objet> {
@@ -146,12 +250,16 @@ class Suivi(private val largeur: Int, private val hauteur: Int) {
     }
 
     companion object {
-        const val SCORE_MIN = 0.4f
-        const val SCORE_NET = 0.6f
+        /** En dessous, aucun reglage ne retient un objet. */
+        val SCORE_MIN = Vision.entries.minOf { it.scoreMin }
         private const val CONFIRMATION = 3_000L
         private const val PART_PERSONNE = 0.12f
         private const val PART_VEHICULE = 0.25f
         private const val MEME_PLACE = 0.6f
+        /** Moins de mouvement suffit si le vehicule a change de place. */
+        private const val PART_TRAJET = 0.08f
+        private const val TRAJET = 6_000L
+        private const val TOUJOURS_LA = 0.4f
         private const val IMMOBILE = 10_000L
     }
 }

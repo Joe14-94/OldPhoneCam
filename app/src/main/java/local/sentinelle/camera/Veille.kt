@@ -45,6 +45,8 @@ import local.sentinelle.camera.coeur.Secteur
 import local.sentinelle.camera.coeur.Serveur
 import local.sentinelle.camera.coeur.Sessions
 import local.sentinelle.camera.coeur.Tri
+import local.sentinelle.camera.coeur.Vision
+import local.sentinelle.camera.coeur.Voile
 import local.sentinelle.camera.coeur.Zones
 import local.sentinelle.camera.coeur.depuisHex
 import local.sentinelle.camera.coeur.hex
@@ -77,8 +79,9 @@ class Veille : Service(), Appareil {
     private val invitations = Invitations { accesTor.retirer(Invitations.provisoire(it)) }
 
     /** Prepare un QR code. [cle] : cle des videos, que la camera ne garde pas. */
+    /** Peut attendre l'adresse cachee : a appeler hors du fil d'affichage. */
     fun inviter(adresse: String, cle: ByteArray): Invitation =
-        Invitation(adresse, Certificat.empreinte().replace(":", "").lowercase().depuisHex()!!).also { check(invitations.deposer(it.id, it.sceller(cle))) }
+        invitations.creer(adresse, Certificat.empreinte().replace(":", "").lowercase().depuisHex()!!, cle, accesTor, ::adresseTor)
     fun invitationPrise(id: String) = invitations.prise(id)
     fun annulerInvitation(id: String) = invitations.retirer(id)
     @Volatile private var detruit = false
@@ -117,7 +120,7 @@ class Veille : Service(), Appareil {
         if (coffre == null) { stopSelf(); return }
         val dossier = File(filesDir, "clips")
         val places = Adaptation.places(filesDir.usableSpace + (dossier.listFiles()?.sumOf { it.length() } ?: 0L))
-        clips = Clips(dossier, octetsMax = places.videos, archivesMax = places.archives, libreMin = places.libre,
+        clips = Clips(dossier, octetsMax = if (reglages.place > 0) reglages.place * Clips.GO else places.videos, archivesMax = places.archives, libreMin = places.libre,
             dateFiable = Horloge(File(filesDir, "horloge.txt"), monotone = SystemClock::elapsedRealtime)::fiable, aCourt = { alertes.ajouter(Alertes.PLACE) })
         verrou = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sentinelle:veille").apply { acquire() }
@@ -133,7 +136,7 @@ class Veille : Service(), Appareil {
                 val traces = l.traces?.let { coffre.chiffrerTraces(l.id, it) }
                 if (l.provisoire) clips.garderProvisoire(l.id, video, mini, traces, photo)
                 else { clips.ajouter(l.id, video, mini, traces, photo); Log.i(TAG, "Clip chiffre enregistre") }
-            }, { clips.oublierProvisoire(it) }).also { it.zones = reglages.zones(face); it.durees = reglages.durees; it.coin = reglages.coin; it.tri = reglages.tri }
+            }, { clips.oublierProvisoire(it) }).also { it.zones = reglages.zones(face); it.voile = reglages.voile(face); it.durees = reglages.durees; it.coin = reglages.coin; it.tri = reglages.tri; it.vision = reglages.vision }
         }
         Log.i(TAG, "Capteurs disponibles : ${disponibles.joinToString { it.code }}")
         appliquer()
@@ -172,6 +175,7 @@ class Veille : Service(), Appareil {
         w.println("secteur=${secteur(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))} coin=${reglages.coin.code} stockage=${clips.resume()}")
         w.println("clips=${clips.liste().size} serveur=${serveur != null}")
         w.println("reconnaissance=${reconnaissance.etat} duree=${reconnaissance.dureeMs}ms")
+        cameras.forEach { (f, c) -> c.bilans().forEach { w.println("vehicule ${f.code} : $it") } }
         if (args?.contains("modele") == true) essayerModele(args.last(), w)
         if (args?.contains("diagnostic") == true) diagnostic().forEach { (n, v) -> w.println("$n : $v") }
         w.println("tor=${tor?.etat} telephonesTor=${accesTor.cles().size}")
@@ -304,9 +308,12 @@ class Veille : Service(), Appareil {
     override fun ecouter(ecoute: Ecoute) { reglages.ecoute = ecoute; appliquer() }
     override fun parler(pcm: ByteArray) = hautParleur.jouer(pcm)
     override fun message(nom: String) = hautParleur.message(nom)
+    override fun reserver(go: Int) { reglages.place = go }
     override fun prolonger(durees: Durees) { reglages.durees = durees; cameras.values.forEach { it.durees = durees } }
     override fun horodater(coin: Coin) { reglages.coin = coin; cameras.values.forEach { it.coin = coin } }
+    override fun voir(v: Vision) { reglages.vision = v; cameras.values.forEach { it.vision = v } }
     override fun trier(tri: Tri) { reglages.tri = tri; cameras.values.forEach { it.tri = tri } }
+    override fun masquer(face: Face, v: Voile) { reglages.masquer(face, v); cameras[face]?.voile = v }
     override fun delimiter(face: Face, zones: Zones) { reglages.delimiter(face, zones); cameras[face]?.zones = zones }
     /** Copie hors de l'application : Android ne lit la version que dans un vrai fichier. */
     private val embarquee by lazy {
@@ -333,9 +340,9 @@ class Veille : Service(), Appareil {
         val niveau = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val temp = (b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10
         val vues = reglages.faces.joinToString(",") {
-            """{"face":"${it.code}","etat":"${etatDe(it)}","rotation":${angle(it)},"zones":"${reglages.zones(it).texte}"}"""
+            """{"face":"${it.code}","etat":"${etatDe(it)}","rotation":${angle(it)},"zones":"${reglages.zones(it).texte}","voile":"${reglages.voile(it).texte}"}"""
         }
-        return """{"version":"${Installation.nom(this)}","arme":${reglages.arme},"disponibles":[${disponibles.joinToString(",") { "\"${it.code}\"" }}],"choisis":[${reglages.faces.joinToString(",") { "\"${it.code}\"" }}],"detectionSon":"${reglages.ecoute.detection.code}","sonVideo":${reglages.ecoute.son},"etatMicro":"${micro.etat}","fond":${micro.fond.toInt()},"pointe":${micro.pointe.toInt()},"seuil":${DetecteurSon.seuil(micro.fond, reglages.ecoute.detection.marge ?: 0f).toInt()},"dernierBruit":${micro.dernierBruit},"avant":${reglages.durees.avant},"apres":${reglages.durees.apres},"coin":"${reglages.coin.code}","tri":"${reglages.tri.code}","secteur":${secteur(b)},"reconnaissance":${!reconnaissance.enPanne},"cameras":[$vues],"batterie":$niveau,"temperature":$temp,"chaleur":${chaleur.palier},"libre_go":${filesDir.usableSpace / 1_000_000_000}}"""
+        return """{"version":"${Installation.nom(this)}","arme":${reglages.arme},"disponibles":[${disponibles.joinToString(",") { "\"${it.code}\"" }}],"choisis":[${reglages.faces.joinToString(",") { "\"${it.code}\"" }}],"detectionSon":"${reglages.ecoute.detection.code}","sonVideo":${reglages.ecoute.son},"etatMicro":"${micro.etat}","fond":${micro.fond.toInt()},"pointe":${micro.pointe.toInt()},"seuil":${DetecteurSon.seuil(micro.fond, reglages.ecoute.detection.marge ?: 0f).toInt()},"dernierBruit":${micro.dernierBruit},"avant":${reglages.durees.avant},"apres":${reglages.durees.apres},"coin":"${reglages.coin.code}","tri":"${reglages.tri.code}","vision":"${reglages.vision.code}","secteur":${secteur(b)},"reconnaissance":${!reconnaissance.enPanne},"cameras":[$vues],"batterie":$niveau,"temperature":$temp,"chaleur":${chaleur.palier},"libre_go":${filesDir.usableSpace / 1_000_000_000}}"""
     }
 
     private fun notification(): Notification {

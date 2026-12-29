@@ -24,7 +24,7 @@ if (surCamera) { $('souvenir').checked = false; $('souvenir').closest('.choix').
 /** Rubriques : l'adresse porte la rubrique, le bouton retour fonctionne donc normalement. */
 const RUBRIQUES = { direct: 'Direct', videos: 'Vidéos', reglages: 'Réglages' };
 function montrerRubrique() {
-  const r = RUBRIQUES[location.hash.slice(1)] ? location.hash.slice(1) : 'direct';
+  const r = RUBRIQUES[location.hash.slice(1)] ? location.hash.slice(1) : lireAlerte(location.hash) ? 'videos' : 'direct';
   for (const n of Object.keys(RUBRIQUES)) $('page-' + n).hidden = n !== r;
   for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + r) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   $('titre').textContent = RUBRIQUES[r];
@@ -64,8 +64,8 @@ async function oublierCle() {
   try { if (coffreAndroid) coffreAndroid.oublier(); else await base('readwrite', s => s.delete('coffre')); } catch { /* rien à oublier */ }
 }
 
-async function appel(chemin, corps, entetes) {
-  const r = await fetch(chemin, corps === undefined ? {} : { method: 'POST', headers: { 'X-Sentinelle': '1', ...entetes }, body: corps });
+async function appel(chemin, corps, entetes, options) {
+  const r = await fetch(chemin, corps === undefined ? { headers: entetes || {}, ...options } : { method: 'POST', headers: { 'X-Sentinelle': '1', ...entetes }, body: corps });
   if (r.status === 401 && ouvert) { await oublierCle(); fermer('Ce téléphone n\'est plus reconnu. Saisissez la phrase secrète.'); }
   return r;
 }
@@ -81,6 +81,7 @@ function fermer(texte) {
   clips = []; attenteMinis.length = 0; guetteur.disconnect(); oublierMinis();
   $('clips').replaceChildren(); $('vues').replaceChildren();
   $('message').textContent = texte;
+  pageVisible();
 }
 
 async function ouvrir(aes) {
@@ -94,6 +95,9 @@ async function ouvrir(aes) {
   $('connexion').hidden = true; $('contenu').hidden = false; $('obtenir').hidden = true;
   ouvert = true;
   montrerRubrique();
+  const a = lireAlerte(location.hash);
+  // L'adresse redevient celle de la rubrique : recharger la page ne rouvre pas l'alerte.
+  if (a) { history.replaceState(null, '', '#videos'); ouvrirAlerte(a); } else pageVisible();
   boucleEtat(); boucleDirect(); montrerAppareils(); montrerJournal();
 }
 
@@ -102,7 +106,7 @@ async function reprendre() {
   if (!window.crypto || !crypto.subtle) return;
   let aes = null;
   try { aes = await lireCle(); } catch { /* navigation privée */ }
-  if (!aes) return;
+  if (!aes) { pageVisible(); return; }
   $('connexion').hidden = true;
   $('message').textContent = 'Ouverture…';
   for (let essai = 0; essai < 5; essai++) {
@@ -197,6 +201,8 @@ $('connexion').addEventListener('submit', async e => {
 
 const pause = ms => new Promise(f => setTimeout(f, ms));
 
+const AIDES_VISION = { faible: 'Moins de fausses alertes, mais une personne éloignée ou dans l\'ombre peut être manquée.', normale: 'Équilibre conseillé.', elevee: 'Repère mieux ce qui est petit ou loin, avec plus de fausses alertes.' };
+const AIDES_BRUIT = { 'tres-faible': 'Seulement les bruits très forts : choc violent, cri proche.', faible: 'Les bruits forts : porte claquée, cri.', moyenne: 'Les bruits nets : porte, voix forte.', forte: 'Même les bruits légers. Les fausses alertes sont plus fréquentes.' };
 const CAUSES = { personne: 'Personne', vehicule: 'Véhicule', autre: 'Autre mouvement', mouvement: 'Mouvement', bruit: 'Bruit', demande: 'À la demande' };
 const TYPES = { o: 'voiture', c: 'camion', s: 'bus', t: 'moto', l: 'velo' }, NOMS_TYPES = { voiture: 'Voiture', camion: 'Camion', bus: 'Bus', moto: 'Moto', velo: 'Vélo' };
 const LETTRES = { p: 'personne', v: 'vehicule', a: 'autre', m: 'mouvement', b: 'bruit', d: 'demande' };
@@ -234,18 +240,23 @@ function creerVue(face) {
   z.className = 'lien'; z.textContent = 'Zones';
   z.setAttribute('aria-label', `Choisir les zones de détection, caméra ${NOMS[face].toLowerCase()}`);
   z.addEventListener('click', () => modifierZones(f, face));
+  const q = document.createElement('button');
+  q.className = 'lien'; q.textContent = 'Masquer';
+  q.setAttribute('aria-label', `Masquer les maisons voisines, caméra ${NOMS[face].toLowerCase()}`);
+  q.addEventListener('click', () => modifierZones(f, face, true));
   plan.className = 'plan'; barre.className = 'actions';
-  plan.append(i); d.append(plan); barre.append(b, z); l.append(t, barre); f.append(d, l); $('vues').append(f);
+  plan.append(i); d.append(plan); barre.append(b, z, q); l.append(t, barre); f.append(d, l); $('vues').append(f);
   return f;
 }
 
 /** Quadrillage posé sur l'image et tourné avec elle : les cases restent dans le repère du capteur. */
-function modifierZones(f, face) {
+function modifierZones(f, face, masque = false) {
   if (f.querySelector('.grille')) return;
   const COL = 16, LIG = 12, legende = f.querySelector('figcaption');
   const grille = document.createElement('div'), outils = document.createElement('div'), aide = document.createElement('p'), actions = document.createElement('div');
-  grille.className = 'grille'; grille.setAttribute('role', 'group'); grille.setAttribute('aria-label', 'Zones de détection');
-  const cases = [...f.dataset.zones].map((v, n) => {
+  grille.className = 'grille'; grille.setAttribute('role', 'group'); grille.setAttribute('aria-label', masque ? 'Parties de l\'image à masquer' : 'Zones de détection');
+  if (masque) grille.classList.add('masque');
+  const cases = [...(masque ? f.dataset.voile : f.dataset.zones)].map((v, n) => {
     const c = document.createElement('button');
     c.type = 'button'; c.tabIndex = n ? -1 : 0;
     c.setAttribute('aria-pressed', v === '1');
@@ -254,7 +265,7 @@ function modifierZones(f, face) {
   });
   grille.append(...cases);
   const active = c => c.getAttribute('aria-pressed') === 'true';
-  const regler = (c, v) => { c.setAttribute('aria-pressed', v); valider.disabled = !cases.some(active); };
+  const regler = (c, v) => { c.setAttribute('aria-pressed', v); valider.disabled = !masque && !cases.some(active); };
   let peindre = null, dernier = null;
   grille.addEventListener('pointerdown', e => {
     const c = e.target.closest('.grille button'); if (!c) return;
@@ -284,10 +295,10 @@ function modifierZones(f, face) {
   const bouton = (texte, classe, action) => { const b = document.createElement('button'); b.textContent = texte; b.className = classe; b.addEventListener('click', action); actions.append(b); return b; };
   const finir = () => { grille.remove(); outils.remove(); legende.hidden = false; };
   aide.className = 'aide';
-  aide.textContent = 'Touchez ou glissez sur les cases. Vert : surveillé. Sombre : ignoré.';
+  aide.textContent = masque ? 'Touchez ou glissez sur les maisons voisines. Les cases foncées seront masquées dans le direct, les photos et les nouvelles vidéos, et rien n\'y sera détecté : une personne qui passe devant sera masquée aussi. Les anciennes vidéos ne changent pas. Si la caméra bouge, refaites ce réglage.' : 'Touchez ou glissez sur les cases. Vert : surveillé. Sombre : ignoré.';
   const valider = bouton('Enregistrer', '', async () => {
-    const r = await appel('/api/zones/' + face, cases.map(c => active(c) ? '1' : '0').join(''));
-    if (r.ok) { finir(); montrerEtat(await r.json()); } else $('message').textContent = 'Zones non enregistrées.';
+    const r = await appel((masque ? '/api/voile/' : '/api/zones/') + face, cases.map(c => active(c) ? '1' : '0').join(''));
+    if (r.ok) { finir(); montrerEtat(await r.json()); } else $('message').textContent = masque ? 'Masque non enregistré.' : 'Zones non enregistrées.';
   });
   bouton('Tout', 'second', () => cases.forEach(c => regler(c, true)));
   bouton('Aucune', 'second', () => cases.forEach(c => regler(c, false)));
@@ -316,11 +327,15 @@ function montrerEtat(s) {
   $('ecouteEnCours').textContent = capte ? `Bruit de fond ${s.fond} dB · plus fort depuis 4 s : ${s.pointe} dB` +
     (s.detectionSon !== 'coupe' ? ` · alerte au-dessus de ${s.seuil} dB` : '') +
     (s.dernierBruit ? ` · dernier bruit détecté à ${new Date(s.dernierBruit).toLocaleTimeString('fr-FR')}` : '') : '';
-  $('choixSensibilite').hidden = s.detectionSon === 'coupe';
+  $('sensibilite').disabled = s.detectionSon === 'coupe';
+  $('aideSensibilite').textContent = s.detectionSon === 'coupe' ? 'Activez « Alerter et filmer en cas de bruit » pour régler la sensibilité.' : AIDES_BRUIT[s.detectionSon] || '';
   if (s.detectionSon !== 'coupe' && document.activeElement !== $('sensibilite')) $('sensibilite').value = s.detectionSon;
   for (const n of ['avant', 'apres']) if (document.activeElement !== $(n)) $(n).value = s[n];
   if (document.activeElement !== $('coin')) $('coin').value = s.coin;
+  if (document.activeElement !== $('vision')) $('vision').value = s.vision;
+  $('aideVision').textContent = AIDES_VISION[s.vision] || '';
   if (document.activeElement !== $('garder')) $('garder').value = s.tri;
+  montrerPlace(s.stockage);
   $('aideGarder').textContent = s.tri === 'utiles'
     ? 'Un mouvement sans personne ni véhicule reconnu ne laisse aucune vidéo : une personne non reconnue ne laisserait aucune trace. Les bruits, les enregistrements demandés et les changements brusques de toute l’image sont toujours gardés.'
     : 'Tout est gardé, ce qui permet de vérifier que la reconnaissance n’oublie personne.';
@@ -338,8 +353,8 @@ $('texteVideos').textContent = `${k.clips} · ${go(k.octets)} sur ${go(k.octetsM
     f.querySelector('.plan').className = 'plan r' + c.rotation;
     f.querySelector('.cadre').classList.toggle('vertical', c.rotation % 180 !== 0);
     const part = Math.round([...c.zones].filter(x => x === '1').length / c.zones.length * 100);
-    f.querySelector('span').textContent = NOMS[c.face] + (c.etat === 'camera active' ? '' : ` : ${c.etat}`) + (part < 100 ? ` · zones ${part} %` : '');
-    f.dataset.zones = c.zones;
+    f.querySelector('span').textContent = NOMS[c.face] + (c.etat === 'camera active' ? '' : ` : ${c.etat}`) + (part < 100 ? ` · zones ${part} %` : '') + ((c.voile || '').includes('1') ? ' · masque' : '');
+    f.dataset.zones = c.zones; f.dataset.voile = c.voile || '0'.repeat(192);
   }
   $('enregistrer').disabled = !s.arme;
   $('etat').textContent = `${s.arme ? (s.reconnaissance === false ? 'Active, mais la reconnaissance est en panne : alerte à chaque mouvement.' : 'Active : alerte si une personne ou un véhicule bouge. Les autres mouvements sont filmés sans alerte.') : 'Coupée : aucune alerte de mouvement.'} Batterie ${s.batterie} % (${s.secteur ? 'sur secteur' : 'débranchée'}), ${s.temperature} °C${['', ' (chaud : analyses espacées)', ' (trop chaud : analyses espacées, une seule caméra)'][s.chaleur || 0]} · ${s.libre_go} Go libres` + (s.arme ? ` · micro ${s.detectionSon !== 'coupe' || s.sonVideo ? s.etatMicro : 'coupé'}` : '');
@@ -487,6 +502,35 @@ for (const n of ['voirToutes', 'voirArchives']) $(n).addEventListener('click', (
 for (const n of ['filtreCause', 'filtreCamera', 'tri']) $(n).addEventListener('change', () => { montres = 100; montrerClips(); });
 $('selection').addEventListener('click', () => choisirPlusieurs(!selection()));
 
+/** Appui d'environ deux secondes sur une vidéo : ouvre la sélection et coche cette vidéo. Un doigt qui glisse fait défiler la liste. */
+const APPUI = 1800;
+let appui = null, clicAvale = 0;
+function finirAppui() {
+  if (!appui) return;
+  clearTimeout(appui.attente); appui.ligne.classList.remove('appui'); appui = null;
+}
+$('clips').addEventListener('pointerdown', e => {
+  finirAppui(); clicAvale = 0;
+  const ligne = e.target.closest('li.clip');
+  if (!ligne || selection() || !e.isPrimary || e.button || e.target.closest('.outil')) return;
+  const id = ligne.querySelector('input').value;
+  ligne.classList.add('appui');
+  appui = { ligne, x: e.clientX, y: e.clientY, attente: setTimeout(() => {
+    finirAppui();
+    // La liste a pu être redessinée pendant l'appui.
+    const k = [...document.querySelectorAll('#clips input')].find(x => x.value === id);
+    if (!k) return;
+    clicAvale = 1;
+    choisirPlusieurs(true); k.checked = true; majSelection();
+    if (navigator.vibrate) navigator.vibrate(30);
+  }, APPUI) };
+});
+addEventListener('pointermove', e => { if (appui && Math.hypot(e.clientX - appui.x, e.clientY - appui.y) > 12) finirAppui(); });
+for (const n of ['pointerup', 'pointercancel', 'blur']) addEventListener(n, finirAppui);
+// Lever le doigt ne doit pas décocher la vidéo qui vient d'être choisie.
+$('clips').addEventListener('click', e => { if (clicAvale) { clicAvale = 0; e.preventDefault(); e.stopPropagation(); } }, true);
+$('clips').addEventListener('contextmenu', e => { if (e.target.closest('li.clip')) e.preventDefault(); });
+
 /** Une archive n'est jamais effacée, ni par la rotation ni à la main, tant que ce statut n'est pas retiré. */
 $('archiver').addEventListener('click', () => archiver(choisis(), !!$('archiver').dataset.retirer));
 async function archiver(ids, retrait) {
@@ -517,10 +561,38 @@ $('supprimer').addEventListener('click', async () => {
   } catch (e) { $('message').textContent = 'Suppression impossible : ' + e.message; }
 });
 
-async function obtenir(id) {
-  const r = await appel('/api/clip/' + id);
-  if (!r.ok) throw new Error('clip indisponible');
-  return dechiffrer(id, await r.arrayBuffer());
+/** Reçoit une vidéo et la déchiffre. Une liaison figée ou coupée reprend où elle en était. [avance] reçoit les octets reçus et le total ; s'il rend faux, tout s'arrête. */
+async function obtenir(id, avance = () => true) {
+  let morceaux = [], recus = 0, total = 0, echecs = 0;
+  while (true) {
+    const arret = new AbortController(), depart = recus;
+    let garde = setTimeout(() => arret.abort(), 60000), absent = false;
+    try {
+      const r = await appel('/api/clip/' + id, undefined, recus ? { Range: `bytes=${recus}-` } : {}, { signal: arret.signal });
+      if (!r.ok) { absent = true; throw new Error('clip indisponible'); }
+      const t = r.status === 206 ? +(r.headers.get('Content-Range') || '').split('/')[1] : +r.headers.get('Content-Length');
+      // Vidéo encore en cours d'écriture, ou serveur sans reprise : on repart du début.
+      if (r.status !== 206 || t !== total) { if (r.status === 206) { morceaux = []; recus = total = 0; continue; } morceaux = []; recus = 0; }
+      total = t;
+      const l = r.body.getReader();
+      while (true) {
+        const { done, value } = await l.read();
+        if (done) break;
+        clearTimeout(garde); garde = setTimeout(() => arret.abort(), 30000);
+        morceaux.push(value); recus += value.length;
+        if (avance(recus, total) === false) { absent = true; throw new Error('lecture annulée'); }
+      }
+      if (recus < total) throw new Error('liaison coupée');
+      break;
+    } catch (e) {
+      if (absent || !ouvert) throw e;
+      echecs = recus > depart ? 1 : echecs + 1;
+      if (echecs > 3) throw new Error('la liaison avec la caméra est trop instable. Réessayez.');
+      if (avance(recus, total, true) === false) throw new Error('lecture annulée');
+      await pause(1500);
+    } finally { clearTimeout(garde); arret.abort(); }
+  }
+  return dechiffrer(id, await new Blob(morceaux).arrayBuffer());
 }
 
 /** Dans l'application Android, le fichier passe par le pont « Telechargement » ; ailleurs, par le navigateur. */
@@ -637,7 +709,7 @@ let vue = null, urlPhoto = null;
 function retour() {
   const d = document.querySelector('dialog[open]');
   if (d) { d.close(''); return true; }
-  if (!occupe) return false;
+  if (!occupe) { if (!selection()) return false; choisirPlusieurs(false); return true; }
   demander('Arrêter le téléchargement ?', 'Quitter cette page interrompt la vidéo en cours. Celles déjà enregistrées restent sur ce téléphone.', 'Arrêter', 'danger')
     .then(ok => { if (ok) window.Telechargement.quitter(); });
   return true;
@@ -646,13 +718,14 @@ function zoomer(actif, x = 50, y = 50) {
   $('photo').style.transformOrigin = `${x}% ${y}%`;
   $('photo').classList.toggle('zoom', actif); $('zoomer').setAttribute('aria-pressed', actif); $('zoomer').textContent = actif ? 'Réduire' : 'Agrandir';
 }
-async function agrandir(c) {
+async function agrandir(c, garder) {
   vue = c; zoomer(false);
+  $('lirePhoto').disabled = $('chargerPhoto').disabled = false;
   $('t-grande').textContent = `${intitules(c).join(', ') || 'Vidéo'}, ${dateClip(c.id)}`;
   $('d-grande').textContent = c.photo ? 'Chargement…' : 'Petite photo seulement : cette vidéo date d\'avant la version 0.17.0.';
   $('photo').alt = `Photo de la détection : ${intitules(c).join(', ') || 'déclencheur non précisé'}`;
-  if (minis.has(c.id)) $('photo').src = minis.get(c.id); else $('photo').removeAttribute('src');
-  $('grande').showModal();
+  if (!garder) { if (minis.has(c.id)) $('photo').src = minis.get(c.id); else $('photo').removeAttribute('src'); }
+  if (!$('grande').open) $('grande').showModal();
   try {
     const nom = c.photo ? 'photo' : 'mini';
     const r = await appel(`/api/${nom}/${c.id}`);
@@ -664,6 +737,56 @@ async function agrandir(c) {
     $('photo').src = urlPhoto;
     if (c.photo) $('d-grande').textContent = [NOMS[c.camera], `vidéo de ${taille(c.octets)}`].filter(Boolean).join(' · ');
   } catch (e) { if (vue === c) $('d-grande').textContent = 'Photo impossible à afficher : ' + (e.message || 'fichier altéré'); }
+}
+/** Alertes cache la page derrière la photo de la notification jusqu'à cet appel. */
+function pageVisible() { if (window.Telechargement && window.Telechargement.afficher) window.Telechargement.afficher(); }
+
+/** Adresse ouverte par une notification : « #alerte/instance/numéro/heure/déclencheur/vidéo ». */
+function lireAlerte(h) {
+  const m = h.match(/^#alerte\/([0-9a-f]{16})\/(\d+)\/(\d{13})\/([a-z]+)\/([\w-]*)$/);
+  return m && { instance: m[1], numero: m[2], heure: +m[3], cause: m[4], souche: m[5] };
+}
+
+/** Vidéo de l'alerte. Un bruit n'indique pas la sienne : on prend celle qui était en cours à cette heure. */
+function clipDe(a, liste) {
+  if (a.souche) return liste.find(c => c.id === a.souche || c.id.startsWith(a.souche + '-'));
+  const debut = c => { const m = c.id.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/); return +new Date(m[1], m[2] - 1, m[3], m[4], m[5], m[6]); };
+  return liste.find(c => { const e = a.heure - debut(c); return e >= -5000 && e < 120000; });
+}
+
+/** Montre tout de suite la photo de l'alerte. La vidéo devient lisible dès que la caméra l'a enregistrée. */
+async function ouvrirAlerte(a) {
+  vue = a; zoomer(false);
+  const nom = NOMS_TYPES[a.cause] || CAUSES[a.cause] || 'Alerte';
+  $('t-grande').textContent = `${nom}, ${new Date(a.heure).toLocaleString('fr-FR')}`;
+  $('d-grande').textContent = 'Chargement de la photo…';
+  $('photo').alt = `Photo de l'alerte : ${nom}`; $('photo').removeAttribute('src');
+  $('lirePhoto').disabled = $('chargerPhoto').disabled = true;
+  $('grande').showModal();
+  let photo = false;
+  const image = (async () => {
+    try {
+      const pont = window.Telechargement, recue = pont && pont.photo ? pont.photo(`${a.instance}/${a.numero}`) : '';
+      let b;
+      if (recue) b = new Blob([Uint8Array.from(atob(recue), x => x.charCodeAt(0))], { type: 'image/jpeg' });
+      else {
+        const r = await appel(`/api/miniature/${a.instance}/${a.numero}`);
+        if (!r.ok) return;
+        b = await r.blob();
+      }
+      if (vue !== a) return;
+      urlPhoto = URL.createObjectURL(b); $('photo').src = urlPhoto; photo = true;
+    } catch { /* la photo de la vidéo la remplacera */ }
+  })();
+  await Promise.race([image, pause(8000)]);
+  if (vue === a && $('photo').src) await $('photo').decode().catch(() => {});
+  pageVisible();
+  while (ouvert && vue === a) {
+    const c = clipDe(a, clips);
+    if (c) { agrandir({ ...c, ...decrire(c.id) }, photo); return; }
+    if (listeConnue) $('d-grande').textContent = Date.now() - a.heure < 180000 ? 'Vidéo en cours d\'enregistrement…' : 'Vidéo introuvable : elle a été effacée ou n\'a pas été gardée.';
+    await pause(1000);
+  }
 }
 $('grande').addEventListener('close', () => {
   vue = null; $('photo').removeAttribute('src');
@@ -735,6 +858,7 @@ function fermerLecteur() {
   $('lecteur').pause(); $('lecteur').removeAttribute('src'); $('visionneuse').hidden = true;
   if (urlClip) URL.revokeObjectURL(urlClip);
   urlClip = null; idLu = ''; montrerTraces(null);
+  $('attenteVideo').hidden = true; $('demarrer').hidden = true;
 }
 
 /** Positions détectées : dessinées par-dessus la vidéo, jamais dedans. « g » : toute l'image a changé. */
@@ -839,7 +963,11 @@ function suivre() {
   dessinerReperes();
   imageSuivante = $('lecteur').paused || $('visionneuse').hidden ? 0 : requestAnimationFrame(suivre);
 }
-$('lecteur').addEventListener('play', () => { if (!imageSuivante) suivre(); });
+// Sans ce déplacement, le navigateur d'Android laisse un écran noir jusqu'à la lecture.
+$('lecteur').addEventListener('loadedmetadata', () => { if ($('lecteur').paused && !$('lecteur').currentTime) $('lecteur').currentTime = 0.001; });
+$('demarrer').addEventListener('click', () => $('lecteur').play().catch(() => { $('avisReperes').textContent = 'Ce téléphone ne peut pas lire cette vidéo.'; }));
+$('lecteur').addEventListener('error', () => { if ($('lecteur').src) { $('demarrer').hidden = true; $('avisReperes').textContent = 'Ce téléphone ne peut pas lire cette vidéo.'; } });
+$('lecteur').addEventListener('play', () => { $('demarrer').hidden = true; if (!imageSuivante) suivre(); });
 for (const e of ['seeked', 'timeupdate', 'loadeddata', 'pause']) $('lecteur').addEventListener(e, dessinerReperes);
 for (const e of ['loadedmetadata', 'durationchange']) $('lecteur').addEventListener(e, dessinerFrise);
 addEventListener('resize', dessinerReperes);
@@ -853,19 +981,34 @@ else $('pleinEcran').hidden = true;
 $('pleinEcran').addEventListener('click', () => $('cadreVideo').requestFullscreen().catch(() => { $('avisReperes').textContent = 'Plein écran impossible.'; }));
 $('sortirPlein').addEventListener('click', () => document.exitFullscreen());
 
+/** Le lecteur s'ouvre tout de suite sur la miniature : le chargement peut durer, surtout à distance. */
 async function lire(id, bouton) {
   bouton.disabled = true;
+  fermerLecteur();
+  $('lecteur').load();
+  idLu = id; $('avis').textContent = '';
+  if (minis.has(id)) $('lecteur').poster = minis.get(id); else $('lecteur').removeAttribute('poster');
+  // Sans vidéo, les commandes du lecteur ne feraient rien : elles sont remplacées par l'avancement.
+  $('lecteur').controls = false;
+  $('texteAttente').textContent = 'Connexion à la caméra…'; $('avanceVideo').removeAttribute('value'); $('attenteVideo').hidden = false;
+  $('visionneuse').hidden = false;
+  $('visionneuse').scrollIntoView({ block: 'start' });
   try {
-    const clair = await obtenir(id);
-    if (urlClip) URL.revokeObjectURL(urlClip);
+    const mo = o => (o / 1e6).toFixed(1).replace('.', ',');
+    const clair = await obtenir(id, (n, t, coupee) => {
+      if (idLu !== id) return false;
+      $('texteAttente').textContent = coupee ? `Liaison coupée, reprise… ${mo(n)} Mo déjà reçus` : `Chargement : ${mo(n)} sur ${mo(t)} Mo`;
+      if (t) $('avanceVideo').value = n / t * 100;
+    });
+    // Une autre vidéo a été demandée entre-temps.
+    if (idLu !== id) return;
     urlClip = URL.createObjectURL(new Blob([clair], { type: 'video/mp4' }));
-    idLu = id;
-    montrerTraces(null);
-    $('lecteur').src = urlClip; $('visionneuse').hidden = false;
-    $('visionneuse').scrollIntoView({ block: 'start' });
+    $('attenteVideo').hidden = true; $('lecteur').controls = true;
+    $('lecteur').src = urlClip;
     chargerTraces(id);
-    $('lecteur').play().catch(() => {});
-  } catch (e) { $('avis').textContent = 'Lecture impossible : ' + (e.message || 'clip altéré'); }
+    // Après une longue attente, Android peut refuser le départ automatique.
+    $('lecteur').play().catch(() => { if (idLu === id && $('lecteur').paused) $('demarrer').hidden = false; });
+  } catch (e) { if (idLu === id) { fermerLecteur(); $('avis').textContent = 'Lecture impossible : ' + (e.message || 'clip altéré'); } }
   finally { bouton.disabled = false; }
 }
 
@@ -874,10 +1017,39 @@ for (const n of ['avant', 'apres']) $(n).addEventListener('change', async () => 
   const r = await appel('/api/durees', $('avant').value + ',' + $('apres').value);
   if (r.ok) montrerEtat(await r.json()); else $('message').textContent = 'Durée non enregistrée.';
 });
+$('vision').addEventListener('change', async () => {
+  const r = await appel('/api/vision', $('vision').value);
+  if (r.ok) montrerEtat(await r.json()); else $('message').textContent = 'Sensibilité non enregistrée.';
+});
 $('garder').addEventListener('change', async () => {
   const r = await appel('/api/tri', $('garder').value);
   if (r.ok) montrerEtat(await r.json()); else $('message').textContent = 'Choix des mouvements non enregistré.';
 });
+/** Places possibles sur ce téléphone, et celle en cours même si elle n'est plus proposée. */
+let places = '';
+function montrerPlace(k) {
+  const s = $('place'), actuel = k.octetsMax / 1e9, choix = [1, 2, 5, 10, 20, 30, 50, 100, 200].filter(g => g === actuel || g * 1e9 <= k.possibles);
+  if (document.activeElement === s) return;
+  const cle = `${actuel}/${choix}`;
+  if (cle !== places) {
+    places = cle;
+    const l = choix.map(g => new Option(`${g} Go`, g));
+    if (!choix.includes(actuel)) l.push(new Option(`${taille(k.octetsMax)} (automatique)`, ''));
+    s.replaceChildren(...l);
+  }
+  s.value = choix.includes(actuel) ? actuel : '';
+  s.dataset.octets = k.octets;
+  $('aidePlace').textContent = `10 Go contiennent environ 9 heures de vidéo. Ce téléphone peut en réserver ${taille(k.possibles)}. Une fois l'espace rempli, les vidéos les moins utiles s'effacent. Elles s'effacent aussi après ${k.jours} jours. Les archives sont comptées à part.`;
+}
+$('place').addEventListener('change', async () => {
+  const s = $('place'), go = +s.value, trop = s.dataset.octets - go * 1e9;
+  s.blur();
+  if (!go || trop > 0 && !await demander(`Réduire à ${go} Go ?`, `Environ ${taille(trop)} de vidéos seront effacés définitivement : d'abord celles sans personne ni véhicule, puis les plus anciennes. Les archives restent.`, 'Réduire et effacer', 'danger')) { await rafraichir(); return; }
+  const r = await appel('/api/place', String(go));
+  if (r.ok) montrerEtat(await r.json()); else { $('message').textContent = 'Espace non modifié : place insuffisante sur le téléphone.'; await rafraichir(); }
+});
+async function rafraichir() { const r = await appel('/api/etat'); if (r.ok) montrerEtat(await r.json()); }
+
 $('coin').addEventListener('change', async () => {
   const r = await appel('/api/coin', $('coin').value);
   if (r.ok) montrerEtat(await r.json()); else $('message').textContent = 'Emplacement non enregistré.';

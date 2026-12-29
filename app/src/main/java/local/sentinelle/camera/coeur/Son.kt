@@ -5,7 +5,7 @@ import kotlin.math.sqrt
 
 /** [marge] : ecart en decibels au bruit de fond qui declenche une alerte, ou null sans detection. */
 enum class Sensibilite(val code: String, val marge: Float?) {
-    COUPE("coupe", null), FAIBLE("faible", 28f), MOYENNE("moyenne", 20f), FORTE("forte", 12f)
+    COUPE("coupe", null), TRES_FAIBLE("tres-faible", 36f), FAIBLE("faible", 28f), MOYENNE("moyenne", 20f), FORTE("forte", 12f)
 }
 
 /** Deux usages independants du micro : reperer un bruit, et sonoriser les videos. Aucun des deux : micro coupe. */
@@ -83,7 +83,9 @@ class DetecteurSon {
         private const val DUREE = 12
         private fun reference(fond: Float) = maxOf(FOND_MIN, fond)
         /** Pointe qui suffit seule a declencher. */
-        fun seuil(fond: Float, marge: Float) = reference(fond) + marge + CHOC
+        fun seuil(fond: Float, marge: Float) = minOf(MAXIMUM, reference(fond) + marge + CHOC)
+        /** Dans un lieu bruyant, un choc qui sature presque le micro doit encore compter. */
+        private const val MAXIMUM = -4f
         /** 10 ms a 48 kHz. */
         private const val COURT = 480
         /** Un choc doit depasser la marge de quelques decibels, faute de pouvoir se repeter. */

@@ -1,0 +1,45 @@
+package local.sentinelle.camera.coeur
+
+/** Regles communes aux cameras suivies par un meme telephone. */
+object Parc {
+    const val MAXIMUM = 8
+    /** Camera reliee avant la version 0.20.0, seule a cette epoque. */
+    const val PREMIERE = "0"
+    private val ID = Regex("0|[0-9a-f]{8}")
+
+    fun lire(t: String?): List<String> = t.orEmpty().split(',').filter(ID::matches).distinct().take(MAXIMUM)
+
+    /**
+     * Dernier nombre de l'adresse locale 127.0.0.x d'une camera. Les cookies ne sont pas separes par port :
+     * deux cameras a la meme adresse recevraient chacune l'acces de l'autre.
+     */
+    fun hote(pris: Collection<Int>): Int = (1..254).first { it !in pris }
+
+    fun nom(pris: Collection<String>): String = generateSequence(1) { it + 1 }.map { "Caméra $it" }.first { n -> pris.none { it.equals(n, true) } }
+
+    /** Nom saisi, sur une ligne et assez court pour une notification. Null s'il est vide. */
+    fun nettoyer(nom: String): String? = nom.replace(Regex("[\\p{C}\\s]+"), " ").trim().take(30).trim().ifEmpty { null }
+
+    class Etat(val nom: String, val joignable: Boolean?, val arme: Boolean?, val parTor: Boolean, val refuse: Boolean = false)
+
+    /** Une ligne pour toutes les cameras. Ce qui ne va pas passe avant le reste. */
+    fun resume(l: List<Etat>, enLigne: Boolean): String {
+        val e = l.singleOrNull()
+        if (e != null) return when {
+            e.refuse -> "Ce téléphone n'est plus relié à la caméra"
+            e.joignable == true -> (if (e.parTor) "Liaison active par Tor" else "Liaison active") + if (e.arme == false) ", surveillance désarmée" else ""
+            e.joignable == false -> if (enLigne) "Caméra injoignable, nouvel essai…" else "Ce téléphone est hors ligne"
+            else -> "Connexion à la caméra…"
+        }
+        if (l.isEmpty()) return "Aucune caméra"
+        val absentes = l.filter { it.joignable == false && !it.refuse }
+        if (!enLigne && absentes.isNotEmpty()) return "Ce téléphone est hors ligne"
+        val t = ArrayList<String>()
+        fun dire(x: List<Etat>, quoi: String) { if (x.isNotEmpty()) t += x.joinToString { it.nom } + " : " + quoi }
+        dire(absentes, "injoignable")
+        dire(l.filter { it.refuse }, "plus reliée")
+        dire(l.filter { it.joignable == null && !it.refuse }, "connexion…")
+        dire(l.filter { it.joignable == true && it.arme == false }, "désarmée")
+        return if (t.isEmpty()) "${l.size} caméras reliées" else t.joinToString(". ")
+    }
+}

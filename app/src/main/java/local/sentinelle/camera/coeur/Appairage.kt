@@ -80,6 +80,19 @@ class Invitations(private val maintenant: () -> Long = System::currentTimeMillis
         return true
     }
 
+    /**
+     * Invitation affichee par la camera elle-meme. Avec Tor, le telephone peut la joindre meme si un VPN ou le Wi-Fi bloque la liaison directe.
+     * [adresseTor] peut attendre que l'adresse cachee existe. Sans elle, le QR code ne sert que sur le Wi-Fi.
+     */
+    fun creer(adresse: String, empreinte: ByteArray, cle: ByteArray, tor: AccesTor, adresseTor: () -> String?): Invitation {
+        val prive = Coffre.aleatoire(32)
+        val publique = X25519.publique(prive).base32()
+        val i = Invitation(adresse, empreinte)
+        check(deposer(i.id, i.sceller(cle), publique))
+        val cachee = if (tor.inscrire(provisoire(i.id), publique)) adresseTor() else null
+        return if (cachee == null) i else Invitation(adresse, empreinte, i.secret, cachee, prive)
+    }
+
     @Synchronized
     fun prendre(id: String): Attente? {
         purger()

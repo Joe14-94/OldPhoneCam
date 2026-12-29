@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
 import local.sentinelle.camera.coeur.Coin
+import local.sentinelle.camera.coeur.Fraction
 import local.sentinelle.camera.coeur.Horodatage
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -31,7 +32,7 @@ import java.util.concurrent.TimeUnit
 
 /** Recoit les images de la camera, y inscrit la date et l'heure, puis les donne a l'encodeur. Son propre fil evite tout blocage mutuel. */
 class Incrustation(private val sortie: Surface, private val l: Int, private val h: Int, private val coin: () -> Coin,
-                   private val angle: () -> Int, private val panne: () -> Unit) {
+                   private val angle: () -> Int, private val masques: List<Fraction>, private val panne: () -> Unit) {
     private val fil = HandlerThread("incrustation").apply { start() }
     private val main = Handler(fil.looper)
     private var ecran: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -40,6 +41,10 @@ class Incrustation(private val sortie: Surface, private val l: Int, private val 
     private var texture: SurfaceTexture? = null
     private var programmeImage = 0
     private var programmeTexte = 0
+    private var programmeMasque = 0
+    private var lieuMilieu = 0
+    private var lieuPas = 0
+    private val sommetsMasques by lazy { masques.map { tampon(floatArrayOf(2 * it.x - 1, 1 - 2 * it.y, 2 * (it.x + it.l) - 1, 1 - 2 * it.y, 2 * it.x - 1, 1 - 2 * (it.y + it.h), 2 * (it.x + it.l) - 1, 1 - 2 * (it.y + it.h))) } }
     private val textures = IntArray(2)
     private var ferme = false
 
@@ -73,6 +78,13 @@ class Incrustation(private val sortie: Surface, private val l: Int, private val 
         check(EGL14.eglMakeCurrent(ecran, cible, cible, contexte)) { "contexte EGL" }
         programmeImage = programme("#extension GL_OES_EGL_image_external : require\n", "samplerExternalOES")
         programmeTexte = programme("", "sampler2D")
+        if (masques.isNotEmpty()) {
+            // Une seule couleur par case : la moyenne de seize points.
+            programmeMasque = programme("#extension GL_OES_EGL_image_external : require\n", "samplerExternalOES", "uniform vec2 milieu; uniform vec2 pas; ",
+                "vec4 c = vec4(0.0); for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) c += texture2D(s, milieu + pas * (vec2(float(i), float(j)) - 1.5)); gl_FragColor = vec4(c.rgb / 16.0, 1.0);")
+            lieuMilieu = GLES20.glGetUniformLocation(programmeMasque, "milieu")
+            lieuPas = GLES20.glGetUniformLocation(programmeMasque, "pas")
+        }
         GLES20.glGenTextures(2, textures, 0)
         for ((k, type) in listOf(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_2D).withIndex()) {
             GLES20.glBindTexture(type, textures[k])
@@ -90,7 +102,7 @@ class Incrustation(private val sortie: Surface, private val l: Int, private val 
         check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "OpenGL" }
     }
 
-    private fun programme(entete: String, type: String): Int {
+    private fun programme(entete: String, type: String, reglages: String = "", couleur: String = "gl_FragColor = texture2D(s, v);"): Int {
         fun partie(genre: Int, source: String) = GLES20.glCreateShader(genre).also {
             GLES20.glShaderSource(it, source); GLES20.glCompileShader(it)
             val ok = IntArray(1); GLES20.glGetShaderiv(it, GLES20.GL_COMPILE_STATUS, ok, 0)
@@ -100,7 +112,7 @@ class Incrustation(private val sortie: Surface, private val l: Int, private val 
         GLES20.glAttachShader(p, partie(GLES20.GL_VERTEX_SHADER,
             "attribute vec2 p; attribute vec2 t; varying vec2 v; void main() { gl_Position = vec4(p, 0.0, 1.0); v = t; }"))
         GLES20.glAttachShader(p, partie(GLES20.GL_FRAGMENT_SHADER,
-            entete + "precision mediump float; varying vec2 v; uniform $type s; void main() { gl_FragColor = texture2D(s, v); }"))
+            entete + "precision mediump float; varying vec2 v; uniform $type s; ${reglages}void main() { $couleur }"))
         GLES20.glBindAttribLocation(p, 0, "p"); GLES20.glBindAttribLocation(p, 1, "t")
         GLES20.glLinkProgram(p)
         val ok = IntArray(1); GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
@@ -112,6 +124,12 @@ class Incrustation(private val sortie: Surface, private val l: Int, private val 
         t.updateTexImage()
         // La rotation demandee par la camera est ignoree expres : comme avant, c'est le fichier MP4 qui la porte.
         dessiner(programmeImage, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textures[0], PLEIN)
+        masques.forEachIndexed { i, m ->
+            GLES20.glUseProgram(programmeMasque)
+            GLES20.glUniform2f(lieuMilieu, m.x + m.l / 2, m.y + m.h / 2)
+            GLES20.glUniform2f(lieuPas, m.l / 4, m.h / 4)
+            dessiner(programmeMasque, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textures[0], sommetsMasques[i])
+        }
         val s = System.currentTimeMillis() / 1000
         if (s != seconde) {
             seconde = s

@@ -9,6 +9,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import local.sentinelle.camera.coeur.Parc
 import local.sentinelle.commun.ServiceTor
 import local.sentinelle.commun.Tor
 import java.io.File
@@ -26,20 +27,13 @@ import kotlin.concurrent.thread
 /**
  * Chemin vers la camera : liaison directe si elle repond avec le bon certificat, sinon Tor.
  * Un relais sur 127.0.0.1 offre la meme adresse a la page et aux alertes. Il ne voit passer que du HTTPS,
- * dont le certificat est verifie de bout en bout. Ce n'est pas un VPN : il cohabite avec celui du telephone.
+ * dont le certificat est verifie de bout en bout. Chaque camera a son relais, son Tor et sa cle : une panne ou une camera malveillante n'atteint pas les autres. Ce n'est pas un VPN : il cohabite avec celui du telephone.
  */
-object Route {
-    private const val TAG = "SentinelleAlertes"
-    private const val PORT_CAMERA = 8443
-    private const val VALIDE_DIRECT = 60_000L
-    private const val ESSAI_DIRECT = 300_000L
-    private const val REPOS_TOR = 600_000L
-
+class Route private constructor(private val contexte: Context, private val id: String) {
     private enum class Voie { INCONNUE, DIRECTE, TOR }
 
     private class Lien(val entree: InputStream, val sortie: OutputStream, val parTor: Boolean, val fermer: () -> Unit)
 
-    private lateinit var contexte: Context
     private var relais: ServerSocket? = null
     private val choix = Any()
     private var voie = Voie.INCONNUE
@@ -50,6 +44,8 @@ object Route {
     /** Tor ayant deja joint la camera : son premier echec suffit pour en changer. */
     private var aServi: Tor? = null
     private var reseau: Network? = null
+    private var suivi: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var fini = false
     @Volatile private var usageTor = 0L
     @Volatile private var sondage = false
     private val ouvertesTor = AtomicInteger()
@@ -64,28 +60,27 @@ object Route {
 
     /** Adresse locale du relais, lance si besoin. */
     @Synchronized
-    fun adresse(c: Context): String {
-        relais?.let { return "127.0.0.1:${it.localPort}" }
-        contexte = c.applicationContext
-        val r = Reglages(contexte)
-        val ici = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+    fun adresse(): String {
+        relais?.let { return "${it.inetAddress.hostAddress}:${it.localPort}" }
+        val r = Reglages(contexte, id)
+        val ici = InetAddress.getByAddress(byteArrayOf(127, 0, 0, r.hote.toByte()))
         // Port garde d'une fois a l'autre : la page garde ainsi la meme origine.
         val s = try { ServerSocket(r.port, 50, ici) } catch (_: IOException) { ServerSocket(0, 50, ici) }
         r.port = s.localPort
         relais = s
         thread(name = "relais", isDaemon = true) {
-            while (true) {
+            while (!fini) {
                 val client = try { s.accept() } catch (_: IOException) { Thread.sleep(200); continue }
                 thread(name = "relais-liaison", isDaemon = true) { servir(client) }
             }
         }
-        thread(name = "repos-tor", isDaemon = true) { while (true) { Thread.sleep(60_000); reposer() } }
+        thread(name = "repos-tor", isDaemon = true) { while (!fini) { Thread.sleep(60_000); reposer() } }
         try {
             contexte.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(n: Network) { val autre = reseau != null && reseau != n; reseau = n; if (autre) recommencer() else synchronized(choix) { voie = Voie.INCONNUE } }
-            })
+            }.also { suivi = it })
         } catch (e: RuntimeException) { Log.w(TAG, "Reseau non suivi", e) }
-        return "127.0.0.1:${s.localPort}"
+        return "${ici.hostAddress}:${s.localPort}"
     }
 
     /** Reseau ou adresse change : les liaisons ouvertes sont perdues, on choisit de nouveau. */
@@ -95,13 +90,18 @@ object Route {
         reveil?.invoke()
     }
 
-    /** Efface la cle Tor de ce telephone. */
-    fun oublier() {
+    /** Camera oubliee : tout s'arrete, et la cle Tor de ce telephone pour elle est effacee. */
+    @Synchronized
+    private fun fermer() {
+        fini = true; reveil = null
+        try { relais?.close() } catch (_: IOException) {}
+        suivi?.let { try { contexte.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: RuntimeException) {} }
+        suivi = null
         recommencer()
-        synchronized(verrouTor) { tor?.arreter(); tor = null; if (::contexte.isInitialized) dossier().deleteRecursively() }
+        synchronized(verrouTor) { tor?.arreter(); tor = null; dossier(contexte, id).deleteRecursively() }
     }
 
-    private fun dossier() = File(contexte.noBackupFilesDir, "tor")
+    private fun dossier() = dossier(contexte, id)
 
     private fun servir(client: Socket) {
         val l = try { ouvrir() } catch (e: Exception) { Log.w(TAG, "Camera injoignable : ${e.message}"); client.close(); return }
@@ -126,7 +126,7 @@ object Route {
     }
 
     private fun ouvrir(): Lien {
-        val r = Reglages(contexte)
+        val r = Reglages(contexte, id)
         if (!choisirTor(r)) try { return direct(r) } catch (e: IOException) {
             synchronized(choix) { voie = Voie.INCONNUE }
             if (r.torAdresse.isEmpty() || sonder(r)) throw e
@@ -207,6 +207,7 @@ object Route {
     }
 
     private fun lancer(r: Reglages): Tor = synchronized(verrouTor) {
+        if (fini) throw IOException("caméra oubliée")
         tor?.takeIf { it.vivant }?.let { return it }
         val d = dossier()
         val cles = File(d, "cles")
@@ -224,5 +225,18 @@ object Route {
     private fun reposer() {
         if (ouvertesTor.get() > 0 || SystemClock.elapsedRealtime() - usageTor < REPOS_TOR) return
         synchronized(verrouTor) { tor?.arreter(); tor = null }
+    }
+
+    companion object {
+        private const val TAG = "SentinelleAlertes"
+        private const val PORT_CAMERA = 8443
+        private const val VALIDE_DIRECT = 60_000L
+        private const val ESSAI_DIRECT = 300_000L
+        private const val REPOS_TOR = 600_000L
+        private val routes = HashMap<String, Route>()
+
+        fun de(c: Context, id: String): Route = synchronized(routes) { routes.getOrPut(id) { Route(c.applicationContext, id) } }
+        fun oublier(c: Context, id: String) { synchronized(routes) { routes.remove(id) ?: Route(c.applicationContext, id) }.fermer() }
+        private fun dossier(c: Context, id: String) = File(c.noBackupFilesDir, if (id == Parc.PREMIERE) "tor" else "tor-$id")
     }
 }

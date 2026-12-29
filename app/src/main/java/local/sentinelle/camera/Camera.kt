@@ -68,7 +68,11 @@ import local.sentinelle.camera.coeur.Sorte
 import local.sentinelle.camera.coeur.Suivi
 import local.sentinelle.camera.coeur.Taille
 import local.sentinelle.camera.coeur.Traces
+import local.sentinelle.camera.coeur.Pisteur
+import local.sentinelle.camera.coeur.Tournee
 import local.sentinelle.camera.coeur.Tri
+import local.sentinelle.camera.coeur.Vision
+import local.sentinelle.camera.coeur.Voile
 import local.sentinelle.camera.coeur.Zones
 import local.sentinelle.camera.coeur.hex
 
@@ -126,7 +130,8 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private var rechercheEnCours = false
     private var derniereRecherche = 0L
     private var dernierResultat = 0L
-    private var vueEntiere = false
+    private val tournee = Tournee()
+    private val pisteur = Pisteur()
     /** Au moins une image de ce clip a ete analysee. */
     private var analyse = false
     /** Dernier passage de chaque genre : une presence continue ne donne qu'une alerte. */
@@ -144,9 +149,20 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private var delaiReprise = 5_000L
 
     @Volatile var zones = Zones.TOUT
+        set(v) { field = v; surveillees = v.sans(voile) }
+    /** Parties de l'image jamais montrees ni enregistrees. La camera est rouverte : aucune image d'avant le masque ne reste en memoire. */
+    @Volatile var voile = Voile.AUCUN
+        set(v) {
+            if (v.texte == field.texte) return
+            field = v; surveillees = zones.sans(v)
+            h.post { if (voulu) { finirClip(); fermer(OUVERTURE); regard.oublier(); h.removeCallbacks(reouvrir); h.postDelayed(reouvrir, 300) } }
+        }
+    @Volatile private var surveillees = Zones.TOUT
     @Volatile var durees = Durees.DEFAUT
     @Volatile var coin = Coin.DEFAUT
     @Volatile var tri = Tri.DEFAUT
+    @Volatile var vision = Vision.DEFAUT
+        set(v) { field = v; suivi.vision = v; h.post { detecteur.regler(v) } }
     private val verrouImage = Any()
     private var nv21: ByteArray? = null
     @Volatile var etat = "arretee"; private set
@@ -237,15 +253,15 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             derniereVideo = derniereImage
             etat = OUVERTURE
             val n = ++ouverture
-            detecteur = Detecteur()
+            detecteur = Detecteur().also { it.regler(vision) }
             val id = identifiant(contexte, face)
             if (id == null) { panne("capteur introuvable"); return }
             val infos = gestion.getCameraCharacteristics(id)
             capteur = infos.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             taille = tailleVideo(infos)
-            preparerCodec()
             val vue = Adaptation.vue(tailles(infos, ImageFormat.YUV_420_888)) ?: Taille(L_VUE, H_VUE)
             repere = infos.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { Repere(Taille(it.width(), it.height()), vue, taille, L_VUE, H_VUE) }
+            preparerCodec()
             lecteur = ImageReader.newInstance(vue.l, vue.h, ImageFormat.YUV_420_888, 3).apply {
                 setOnImageAvailableListener({ r -> r.acquireLatestImage()?.use(::analyser) }, h)
             }
@@ -320,8 +336,10 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         surface = s
         c.start()
         // Mieux vaut filmer sans la date que ne pas filmer.
-        incrustation = try { Incrustation(s, taille.l, taille.h, { coin }, rotation) { h.post { if (codec === c) panne("horodatage") } } }
-            catch (e: Exception) { Log.e(TAG, "Date non inscrite dans l'image", e); null }
+        val masques = if (voile.vide) emptyList() else voile.video(repere ?: Repere(Taille(L_VUE, H_VUE), Taille(L_VUE, H_VUE), taille, L_VUE, H_VUE), L_VUE, H_VUE)
+        incrustation = try { Incrustation(s, taille.l, taille.h, { coin }, rotation, masques) { h.post { if (codec === c) panne("horodatage") } } }
+            // Sans dessin, le masque manquerait dans la video : mieux vaut alors une panne signalee.
+            catch (e: Exception) { if (!voile.vide) throw e; Log.e(TAG, "Date non inscrite dans l'image", e); null }
     }
 
     /** Selon le telephone, les images sont datees avec ou sans le temps de veille. Rend l'ecart avec System.nanoTime(). */
@@ -366,25 +384,25 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val n = versNv21(image)
         synchronized(verrouImage) { nv21 = n }
         val grille = Detecteur.grille(n, L_VUE, H_VUE)
-        if (detecteur.analyser(grille, zones)) {
+        if (detecteur.analyser(grille, surveillees, Detecteur.detail(n, L_VUE, H_VUE))) {
             evenement(t, Cause.MOUVEMENT)
             if (detecteur.cadre == null) bascule = true
             reconnaitre(t, n)
-        }
+        } else detecteur.piste?.let { pister(t, n) }
         if (regard.analyser(grille, t)) {
             Log.w(TAG, "Camera ${face.code} : vue perdue ou changee")
             alertes.ajouter(Alertes.MASQUEE) { miniature() }
         }
     }
 
-    private fun evenement(t: Long, cause: Cause, signaler: Boolean = true) {
+    private fun evenement(t: Long, cause: Cause, signaler: Boolean = true, cadre: Cadre? = detecteur.cadre, taille: Int = detecteur.taille) {
         dernierMouvement = t
         derniereCause = cause
         if (clip == null) { commencerClip(); mouvementSignale = false }
         causes.add(cause)
         val vu = cause == Cause.MOUVEMENT
-        traces.noter(if (vu) instantUs else System.nanoTime() / 1000, cause, if (vu) detecteur.cadre?.pixels(L_VUE, H_VUE) else null)
-        synchronized(verrouImage) { nv21 }?.let { choisirVignette(t, it, if (vu) detecteur.cadre else null, if (vu) detecteur.cadre?.pixels(L_VUE, H_VUE) else null, if (vu) 1 else 0, if (vu) detecteur.taille else 0) }
+        traces.noter(if (vu) instantUs else System.nanoTime() / 1000, cause, if (vu) cadre?.pixels(L_VUE, H_VUE) else null)
+        synchronized(verrouImage) { nv21 }?.let { choisirVignette(t, it, if (vu) cadre else null, if (vu) cadre?.pixels(L_VUE, H_VUE) else null, if (vu) 1 else 0, if (vu) taille else 0) }
         if (!vu) { if (signaler) alerterMouvement(t); return }
         // Reconnaissance en panne : mieux vaut trop d'alertes que pas du tout.
         if (reconnaissance.enPanne) alerterMouvement(t)
@@ -398,7 +416,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private fun alerterMouvement(t: Long) {
         if (mouvementSignale) return
         mouvementSignale = true
-        alerteEnCours = alertes.ajouter(Alertes.MOUVEMENT) { vignette }
+        alerteEnCours = alertes.ajouter(Alertes.MOUVEMENT, clip = idClip) { vignette }
         instantAlerte = t
     }
 
@@ -409,8 +427,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         if (rechercheEnCours || t - derniereRecherche < pas) return
         rechercheEnCours = true
         derniereRecherche = t
-        val vue = if (vueEntiere) Carre.entier(L_VUE, H_VUE) else Carre.autour(detecteur.cadre, L_VUE, H_VUE)
-        vueEntiere = !vueEntiere
+        val vue = tournee.suivante(detecteur.groupes, L_VUE, H_VUE)
         val mobiles = detecteur.mobiles
         val instant = instantUs
         reconnaissance.chercher(image, L_VUE, H_VUE, vue, Math.floorMod(rotation(), 360)) { r ->
@@ -425,6 +442,33 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         }
     }
 
+    /** Petit mouvement : rien n'est enregistre tant qu'une personne ou un vehicule n'est pas reconnu. */
+    private fun pister(t: Long, image: ByteArray) {
+        val pas = maxOf(pisteur.pas(t, chaleur.palier), 2 * reconnaissance.dureeMs)
+        if (reconnaissance.enPanne || rechercheEnCours || t - derniereRecherche < pas) return
+        rechercheEnCours = true
+        derniereRecherche = t
+        val vue = Carre.autour(detecteur.piste, L_VUE, H_VUE)
+        val mobiles = detecteur.mobiles
+        val instant = instantUs
+        reconnaissance.chercher(image, L_VUE, H_VUE, vue, Math.floorMod(rotation(), 360)) { r ->
+            h.post {
+                rechercheEnCours = false
+                if (r == null || session == null) return@post
+                dernierResultat = SystemClock.elapsedRealtime()
+                val o = suivi.retenir(r, mobiles, vue, t) ?: return@post
+                if (!pisteur.confirmer(o, t) && !suivi.avance(o)) return@post
+                val c = o.cases(L_VUE, H_VUE)
+                evenement(t, Cause.MOUVEMENT, cadre = c, taille = c.l * c.h)
+                analyse = true
+                reconnu(o, image, t, instant)
+            }
+        }
+    }
+
+    /** Derniers vehicules vus par le modele, pour le diagnostic. */
+    fun bilans() = suivi.bilans.toList()
+
     private fun reconnu(o: Objet, image: ByteArray, t: Long, instant: Long) {
         traces.noter(instant, o.genre.cause, o.zone, o.score, o.sorte)
         o.sorte?.let { sortes[it] = (sortes[it] ?: 0) + 1 }
@@ -434,7 +478,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val precedente = derniereVue.put(o.genre, t)
         if (precedente == null || t - precedente > ABSENCE) {
             Log.i(TAG, "Camera ${face.code} : ${o.genre.code}, score ${(o.score * 100).toInt()} %")
-            alerteEnCours = alertes.ajouter(Alertes.MOUVEMENT, o.genre.code, o.sorte?.code) { vignette }
+            alerteEnCours = alertes.ajouter(Alertes.MOUVEMENT, o.genre.code, o.sorte?.code, idClip) { vignette }
             instantAlerte = t
         } else if (mieux && alerteEnCours != 0L && t - instantAlerte < CHOIX_IMAGE) vignette?.let { alertes.illustrer(alerteEnCours, it) }
     }
@@ -574,7 +618,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
 
     private fun versNv21(i: Image): ByteArray {
         val (y, u, v) = i.planes.map { Adaptation.Plan(it.buffer, it.rowStride, it.pixelStride) }
-        return Adaptation.nv21(Taille(i.width, i.height), y, u, v, L_VUE, H_VUE)
+        return Adaptation.nv21(Taille(i.width, i.height), y, u, v, L_VUE, H_VUE).also { voile.poser(it, L_VUE, H_VUE) }
     }
 
     companion object {

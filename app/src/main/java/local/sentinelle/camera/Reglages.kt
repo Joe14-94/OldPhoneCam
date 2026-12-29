@@ -4,11 +4,14 @@ import android.content.Context
 import android.util.Base64
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Coin
+import local.sentinelle.camera.coeur.Clips
 import local.sentinelle.camera.coeur.Durees
 import local.sentinelle.camera.coeur.Ecoute
 import local.sentinelle.camera.coeur.Face
 import local.sentinelle.camera.coeur.Souvenir
 import local.sentinelle.camera.coeur.Tri
+import local.sentinelle.camera.coeur.Vision
+import local.sentinelle.camera.coeur.Voile
 import local.sentinelle.camera.coeur.Zones
 
 class Reglages(contexte: Context) {
@@ -40,6 +43,11 @@ class Reglages(contexte: Context) {
         get() = Durees.lire(p.getString("durees", "")!!) ?: Durees.DEFAUT
         set(v) { p.edit().putString("durees", "${v.avant},${v.apres}").apply() }
 
+    /** Place reservee aux videos, en Go, ou 0 si elle depend du telephone. */
+    var place: Int
+        get() = p.getInt("place", 0).takeIf { it in Clips.CHOIX } ?: 0
+        set(v) { p.edit().putInt("place", v).apply() }
+
     var ecoute: Ecoute
         get() = Ecoute.lire(p.getString("ecoute", null)) ?: Ecoute.DEFAUT
         set(v) { p.edit().putString("ecoute", v.texte).apply() }
@@ -48,11 +56,17 @@ class Reglages(contexte: Context) {
         get() = Tri.lire(p.getString("tri", null)) ?: Tri.DEFAUT
         set(v) { p.edit().putString("tri", v.code).apply() }
 
+    var vision: Vision
+        get() = Vision.lire(p.getString("vision", null)) ?: Vision.DEFAUT
+        set(v) { p.edit().putString("vision", v.code).apply() }
+
     var coin: Coin
         get() = Coin.lire(p.getString("coin", null)) ?: Coin.DEFAUT
         set(v) { p.edit().putString("coin", v.code).apply() }
 
     fun zones(face: Face) = Zones.lire(p.getString("zones-${face.code}", null)) ?: Zones.TOUT
+    fun voile(face: Face) = Voile.lire(p.getString("voile-${face.code}", null)) ?: Voile.AUCUN
+    fun masquer(face: Face, v: Voile) { p.edit().putString("voile-${face.code}", v.texte).commit() }
     fun delimiter(face: Face, z: Zones) { p.edit().putString("zones-${face.code}", z.texte).apply() }
 
     var jumelages: List<String>

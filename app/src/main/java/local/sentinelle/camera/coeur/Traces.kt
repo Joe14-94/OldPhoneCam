@@ -29,6 +29,13 @@ class Repere(actif: Taille, source: Taille, video: Taille, private val l: Int, p
         ky = sh * c.h / source.h / vh
     }
 
+    /** Place dans la video, sans la limiter a ses bords. */
+    fun brute(c: Cadre): Fraction {
+        fun place(p: Int, total: Int, k: Float) = 0.5f + (p.toFloat() / total - 0.5f) * k
+        val x = place(c.x, l, kx); val y = place(c.y, h, ky)
+        return Fraction(x, y, place(c.x + c.l, l, kx) - x, place(c.y + c.h, h, ky) - y)
+    }
+
     /** Null si l'objet est hors du champ de la video. */
     fun fraction(c: Cadre): Fraction? {
         fun place(p: Int, total: Int, k: Float) = (0.5f + (p.toFloat() / total - 0.5f) * k).coerceIn(0f, 1f)

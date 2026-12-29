@@ -20,8 +20,11 @@ Une batterie gardée à 100 % jour et nuit, surtout au chaud, s'use vite, peut g
 
 1. Sur votre téléphone, téléchargez et installez [OldPhoneCam Alertes](https://github.com/Joe14-94/OldPhoneCam/releases/latest/download/oldphonecam-alertes.apk). Les deux applications doivent venir de la même source.
 2. Sur la caméra, touchez « Afficher le QR code » et saisissez la phrase secrète.
-3. Scannez le code dans les dix minutes avec OldPhoneCam Alertes.
-4. **Touchez « Armer la surveillance » sur l'accueil d'OldPhoneCam ou d'Alertes. Après l'installation, la caméra est désarmée et ne filme pas.** L'état reste affiché sur les deux accueils.
+3. Sur votre téléphone, connectez-vous de préférence au même Wi-Fi que la caméra et **coupez votre VPN** : certains bloquent la liaison directe. Vous le réactiverez ensuite.
+4. Scannez le code dans les dix minutes avec OldPhoneCam Alertes. Si la caméra ne répond pas sur le Wi-Fi, la liaison passe par Tor, ce qui peut prendre quelques minutes. Ne photographiez jamais ce code : tant qu'il est valable, il donne accès à la caméra, même à distance.
+5. **Touchez « Armer la surveillance » sur l'accueil d'OldPhoneCam ou d'Alertes. Après l'installation, la caméra est désarmée et ne filme pas.** L'état reste affiché sur les deux accueils.
+
+Pour suivre plusieurs téléphones qui filment, touchez « Relier une autre caméra » dans Alertes et recommencez avec chacun (8 au plus). Donnez-leur un nom dans « Réglages de cette caméra ».
 
 ## 4. Vérifier avant de partir
 
@@ -29,6 +32,8 @@ Une batterie gardée à 100 % jour et nuit, surtout au chaud, s'use vite, peut g
 - Attendez que l'accès à distance soit prêt, coupez le Wi-Fi de votre téléphone, puis ouvrez l'image.
 - Redémarrez la caméra et vérifiez que la surveillance reprend seule.
 - Laissez tourner quelques jours chez vous.
+
+**Maisons voisines :** orientez d'abord la caméra vers chez vous. Pour ce qui dépasse, ouvrez Direct, touchez « Masquer », choisissez les cases à cacher, puis « Enregistrer ». Refaites ce réglage si la caméra bouge.
 
 ## Accès à distance
 
@@ -39,7 +44,7 @@ N'ouvrez jamais de port sur votre box pour OldPhoneCam.
 
 ## Mises à jour
 
-Alertes cherche une nouvelle version sur GitHub une fois par jour et vous prévient. Touchez « Mettre à jour » : elle l'envoie à la caméra, puis se met à jour. Android peut demander une confirmation sur l'écran de la caméra. GitHub voit alors l'adresse Internet de votre téléphone. Vous pouvez arrêter cette recherche dans Alertes.
+Alertes cherche une nouvelle version sur GitHub une fois par jour et vous prévient. Touchez la notification, puis « Mettre à jour » : Alertes envoie d'abord la nouvelle version à la caméra, puis se met à jour elle-même quelques minutes après. Si une notification demande une confirmation, touchez-la. Les deux téléphones doivent avoir la même version. Android peut demander une confirmation sur l'écran de la caméra. GitHub voit alors l'adresse Internet de votre téléphone. Vous pouvez arrêter cette recherche dans Alertes.
 
 ## Téléphone perdu ou volé
 

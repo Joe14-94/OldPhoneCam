@@ -60,7 +60,7 @@ object Installation {
         val n = c.getSystemService(NotificationManager::class.java)
         n.createNotificationChannel(NotificationChannel("maj", "Mises à jour", NotificationManager.IMPORTANCE_HIGH))
         val b = Notification.Builder(c, "maj").setSmallIcon(c.resources.getIdentifier("icone", "drawable", c.packageName))
-            .setContentTitle(titre).setContentText(texte).setAutoCancel(true)
+            .setContentTitle(titre).setContentText(texte).setStyle(Notification.BigTextStyle().bigText(texte)).setAutoCancel(true)
         if (cible != null) b.setContentIntent(PendingIntent.getActivity(c, 20, cible, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         n.notify(20, b.build())
     }

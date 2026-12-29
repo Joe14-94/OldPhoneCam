@@ -38,6 +38,27 @@ class AppairageTest {
             assertNull(x.take(30), Invitation.lire(x))
     }
 
+    @Test fun `le QR code de la camera passe aussi par Tor, avec une cle retiree s'il ne sert pas`() {
+        val tor = AccesTor(); var t = 1_000L
+        val v = Invitations({ t }) { tor.retirer(Invitations.provisoire(it)) }
+        val a = v.creer("192.168.1.20:8443", empreinte, cle, tor) { onion }
+        val lu = Invitation.lire(a.texte())!!
+        // La cle privee du QR code correspond a la cle publique admise par Tor et rendue a l'acceptation.
+        val publique = X25519.publique(lu.torPrive!!).base32()
+        assertEquals(onion, lu.torAdresse); assertEquals(listOf(publique), tor.cles())
+        val p = v.prendre(lu.id)!!
+        assertEquals(publique, p.tor); assertNull(p.auteur); assertArrayEquals(cle, lu.ouvrir(p.scelle))
+        // Prise : le telephone garde son acces. Annulee ou expiree : la cle disparait.
+        v.retirer(lu.id); assertEquals(1, tor.cles().size)
+        tor.inscrire("telephone", p.tor!!); assertEquals(listOf("telephone"), tor.telephones())
+        v.retirer(v.creer("192.168.1.20:8443", empreinte, cle, tor) { onion }.id)
+        v.creer("192.168.1.20:8443", empreinte, cle, tor) { onion }; assertEquals(2, tor.cles().size)
+        t += Invitations.DUREE; v.purger(); assertEquals(listOf(publique), tor.cles())
+        // Adresse cachee pas encore prete : le code reste utilisable sur le Wi-Fi.
+        val d = v.creer("192.168.1.20:8443", empreinte, cle, tor) { null }
+        assertNull(d.torPrive); assertNotNull(v.prendre(d.id))
+    }
+
     @Test fun `une invitation sert une fois et expire`() {
         var t = 1_000L; val oubliees = ArrayList<String>()
         val v = Invitations({ t }) { oubliees.add(it) }

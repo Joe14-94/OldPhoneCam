@@ -134,7 +134,7 @@ class Ecran : Activity() {
         if (!Veille.chargeLimitee(this)) {
             page.carte("Protégez la batterie")
             page.pastille("● Réglage de charge root non détecté", Page.Ton.ALERTE)
-            page.texte("Branché en permanence, ce téléphone peut voir sa batterie gonfler. Rootez-le pour limiter la charge si c'est possible, ou suivez les autres conseils.")
+            page.texte("Branché en permanence, ce téléphone peut voir sa batterie gonfler. L'application ne limite pas la charge elle-même. Il faut un téléphone rooté et un réglage propre à son modèle, à installer à part. Sinon, suivez les autres conseils.")
             page.second("Lire les conseils pour la batterie") { ouvrir(Explications.BATTERIE) }
         }
         val droits = !packageManager.isAutoRevokeWhitelisted
@@ -254,8 +254,29 @@ class Ecran : Activity() {
             page.discret("Plus tard") { fermerLecture() }
             return
         }
-        val i = service.inviter("$wifi:${Certificat.PORT}", cle).also { invitation = it }
-        page.texte("Sur l'autre téléphone, relié au même Wi-Fi, ouvrez OldPhoneCam Alertes puis touchez « Scanner le QR code ».")
+        val attente = page.texte("Préparation du QR code… Jusqu'à 20 secondes la première fois.")
+        page.discret("Annuler") { fermerLecture() }
+        val copie = cle.copyOf()
+        val ouvert = lecture
+        thread {
+            val i = try { service.inviter("$wifi:${Certificat.PORT}", copie) } catch (_: Exception) { null } finally { copie.fill(0) }
+            runOnUiThread {
+                // Ecran quitte entre-temps : ce QR code ne doit pas rester valable.
+                if (isDestroyed || cleVideos !== cle || lecture !== ouvert) i?.let { service.annulerInvitation(it.id) }
+                else if (i == null) attente.text = "Le QR code n'a pas pu être préparé. Touchez « Annuler », puis réessayez."
+                else afficherQr(i)
+            }
+        }
+    }
+
+    private fun afficherQr(i: Invitation) {
+        invitation = i
+        page.vider()
+        page.entete("OldPhoneCam", "Relier un téléphone")
+        page.carte("Scannez ce QR code")
+        page.texte("Sur l'autre téléphone, ouvrez OldPhoneCam Alertes puis touchez « Scanner le QR code ». Le plus rapide : même Wi-Fi que cette caméra et VPN coupé.")
+        page.texte(if (i.torPrive != null) "Sinon, la liaison passe par Tor. Cela peut prendre quelques minutes."
+            else "L'accès à distance n'est pas encore prêt : ce code ne marche que sur ce Wi-Fi, sans VPN.")
         page.qr(i.texte(), "QR code à scanner avec OldPhoneCam Alertes")
         val etat = page.texte("Valable 10 minutes, pour un seul téléphone.")
         page.texte("Ne photographiez pas ce code et ne l'envoyez à personne : tant qu'il n'a pas servi, il donne accès à la caméra et aux vidéos.")
@@ -276,7 +297,17 @@ class Ecran : Activity() {
                     page.second("Relier un autre téléphone") { dessinerQr() }
                     return
                 }
-                if (reste <= 0) { dessinerQr(); return }
+                if (reste <= 0) {
+                    // Pas de nouveau code sans personne devant l'ecran : il donne acces a distance, et changer de cle relance Tor.
+                    Veille.enCours?.annulerInvitation(i.id)
+                    invitation = null
+                    page.vider(); page.haut()
+                    page.entete("OldPhoneCam", "Relier un téléphone")
+                    page.carte("QR code expiré")
+                    page.principal("Afficher un nouveau QR code") { dessinerQr() }
+                    page.discret("Terminé") { fermerLecture() }
+                    return
+                }
                 etat.text = "Valable encore ${reste / 60_000 + 1} min, pour un seul téléphone."
                 main.postDelayed(this, 1_000)
             }

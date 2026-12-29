@@ -16,7 +16,9 @@ import java.net.URL
  * Versions publiees sur GitHub. Ce telephone les cherche une fois par jour, sans rien envoyer sur la camera ni sur lui.
  * La camera est mise a jour en premier : elle contient la version d'Alertes qui va avec, et la lui transmet ensuite.
  */
-class Publication(val nom: String, private val url: String, private val sha256: String, private val taille: Int) {
+class Publication(val nom: String, private val url: String, private val sha256: String, private val taille: Int,
+                  /** Ameliorations et corrections, ou un texte vide. */
+                  val synthese: String) {
     private val texte get() = "$nom $url $sha256 $taille"
 
     fun telecharger(): ByteArray {
@@ -43,9 +45,9 @@ class Publication(val nom: String, private val url: String, private val sha256: 
 
         /** Version connue et plus recente que celle-ci, ou null. */
         fun connue(c: Context): Publication? {
-            val m = Reglages(c).publiee?.split(' ') ?: return null
+            val m = Commun(c).publiee?.split(' ') ?: return null
             if (m.size != 4 || !Versions.plusRecente(m[0], Installation.nom(c))) return null
-            return Publication(m[0], m[1], m[2], m[3].toInt())
+            return Publication(m[0], m[1], m[2], m[3].toInt(), Commun(c).synthese)
         }
 
         /** Interroge GitHub. Null si rien n'est publie, ou si la version publiee est incomplete. */
@@ -63,27 +65,28 @@ class Publication(val nom: String, private val url: String, private val sha256: 
                 val taille = f.getInt("size")
                 val nom = j.getString("tag_name").removePrefix("v")
                 if (!url.startsWith(FICHIERS) || ' ' in url || ' ' in nom || !Regex("[0-9a-f]{64}").matches(sha) || taille !in 1..30_000_000) return null
-                return Publication(nom, url, sha, taille)
+                return Publication(nom, url, sha, taille, Versions.synthese(j.optString("body")))
             } finally { h.disconnect() }
         }
 
         /** Garde la version trouvee. A appeler hors du fil d'affichage. */
         @Synchronized
         fun chercher(c: Context): Publication? {
-            val r = Reglages(c)
-            r.publiee = lire()?.texte
+            val r = Commun(c)
+            lire().let { r.publiee = it?.texte; r.synthese = it?.synthese ?: "" }
             r.chercheeLe = System.currentTimeMillis()
             return connue(c)
         }
 
         /** Une fois par jour au plus : previent une seule fois de chaque version. */
+        @Synchronized
         fun surveiller(c: Context) {
-            val r = Reglages(c)
+            val r = Commun(c)
             if (!r.versions || System.currentTimeMillis() - r.chercheeLe in 0 until JOUR) return
             val p = chercher(c) ?: return
             if (r.annoncee == p.nom) return
             r.annoncee = p.nom
-            Installation.avertir(c, "OldPhoneCam ${p.nom} est disponible", "Touchez pour mettre à jour la caméra et ce téléphone.", Intent(c, Ecran::class.java))
+            Installation.avertir(c, "OldPhoneCam ${p.nom} est disponible", "Touchez, puis « Mettre à jour » : d'abord la caméra, puis Alertes sur ce téléphone.", Intent(c, Ecran::class.java))
         }
     }
 }

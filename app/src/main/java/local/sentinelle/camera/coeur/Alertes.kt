@@ -12,7 +12,7 @@ import java.nio.file.StandardCopyOption
  */
 class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, private val monotone: () -> Long = maintenant, private val garde: File? = null) {
     /** [instant] : horloge jamais remise a l'heure, pour regrouper sans risque de tout bloquer. */
-    class Evenement(val numero: Long, val type: String, val heure: Long, val instant: Long, val objet: String?, val sorte: String?, var image: ByteArray?)
+    class Evenement(val numero: Long, val type: String, val heure: Long, val instant: Long, val objet: String?, val sorte: String?, val clip: String?, var image: ByteArray?)
 
     /** Change a chaque demarrage : le client sait ainsi que la camera a redemarre. */
     val instance = Coffre.aleatoire(8).hex()
@@ -30,7 +30,7 @@ class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, pr
                 numero = l[0].toLong()
                 precedentes = l[1].split(',').filter { it.isNotEmpty() }
                 l.drop(2).map { it.split(' ') }.forEach { m ->
-                    liste.addLast(Evenement(m[0].toLong(), m[1], m[2].toLong(), Long.MIN_VALUE / 2, m[3].ifEmpty { null }, m[4].ifEmpty { null }, null))
+                    liste.addLast(Evenement(m[0].toLong(), m[1], m[2].toLong(), Long.MIN_VALUE / 2, m[3].ifEmpty { null }, m[4].ifEmpty { null }, m.getOrNull(5)?.ifEmpty { null }, null))
                 }
             }
         } catch (_: Exception) { liste.clear(); numero = 0; precedentes = emptyList() }
@@ -41,22 +41,23 @@ class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, pr
         try {
             val tmp = File(f.path + ".tmp")
             val texte = (listOf("$numero", (listOf(instance) + precedentes).take(DEMARRAGES).joinToString(",")) +
-                liste.map { "${it.numero} ${it.type} ${it.heure} ${it.objet ?: ""} ${it.sorte ?: ""}" }).joinToString("\n")
+                liste.map { "${it.numero} ${it.type} ${it.heure} ${it.objet ?: ""} ${it.sorte ?: ""} ${it.clip ?: ""}" }).joinToString("\n")
             FileOutputStream(tmp).use { it.write(texte.toByteArray()); it.fd.sync() }
             Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (_: Exception) { /* Stockage plein : l'alerte part quand meme. */ }
     }
 
     /** [sorte] : type de vehicule. [objet] : « personne » ou « vehicule », en plus du type pour qu'une ancienne application Alertes affiche encore l'alerte.
+     * [clip] : identifiant, sans etiquette, de la video en cours : la page l'ouvre depuis la notification.
      * Rend le numero de l'evenement, ou 0 s'il est regroupe avec un precedent. [image] n'est preparee que si elle sert. */
-    fun ajouter(type: String, objet: String? = null, sorte: String? = null, image: () -> ByteArray? = { null }): Long = synchronized(verrou) {
+    fun ajouter(type: String, objet: String? = null, sorte: String? = null, clip: String? = null, image: () -> ByteArray? = { null }): Long = synchronized(verrou) {
         // Un mouvement ou un bruit continu ne doit pas inonder le telephone.
         if ((type == MOUVEMENT || type == BRUIT) && liste.any { it.type == type && it.objet == objet && monotone() - it.instant < 60_000 }) return 0
         if (type == STOCKAGE && liste.any { it.type == type && monotone() - it.instant < 3_600_000 }) return 0
         if (type == PLACE && liste.any { it.type == type && monotone() - it.instant < 86_400_000 }) return 0
         // Une miniature impossible ne doit jamais empecher l'alerte.
         val vue = try { image() } catch (_: Exception) { null }
-        liste.addLast(Evenement(++numero, type, maintenant(), monotone(), objet, sorte, vue))
+        liste.addLast(Evenement(++numero, type, maintenant(), monotone(), objet, sorte, clip, vue))
         for (e in liste.dropLast(IMAGES)) e.image = null
         while (liste.size > 100) liste.removeFirst()
         garder()
@@ -83,7 +84,7 @@ class Alertes(private val maintenant: () -> Long = System::currentTimeMillis, pr
             verrou.wait(reste)
         }
         liste.filter { it.numero > apres }.joinToString(",",
-            """{"instance":"$instance","numero":$numero,"evenements":[""", "]}") { """{"type":"${it.type}","heure":${it.heure},"numero":${it.numero},"image":${it.image != null}${if (it.objet != null) ",\"objet\":\"${it.objet}\"" else ""}${if (it.sorte != null) ",\"sorte\":\"${it.sorte}\"" else ""}}""" }
+            """{"instance":"$instance","numero":$numero,"evenements":[""", "]}") { """{"type":"${it.type}","heure":${it.heure},"numero":${it.numero},"image":${it.image != null}${if (it.type == MOUVEMENT || it.type == BRUIT) ",\"clip\":\"${it.clip ?: ""}\"" else ""}${if (it.objet != null) ",\"objet\":\"${it.objet}\"" else ""}${if (it.sorte != null) ",\"sorte\":\"${it.sorte}\"" else ""}}""" }
     }
 
     companion object {

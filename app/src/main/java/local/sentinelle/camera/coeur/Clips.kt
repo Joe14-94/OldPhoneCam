@@ -43,7 +43,7 @@ enum class Cause(val lettre: Char) {
 class Clips(
     private val dossier: File,
     private val ageMaxMs: Long = 30L * 24 * 3600 * 1000,
-    private val octetsMax: Long = 10L * GO,
+    octetsMax: Long = 10L * GO,
     private val archivesMax: Long = 15L * GO,
     private val libreMin: Long = 3L * GO,
     private val libre: () -> Long = { dossier.usableSpace },
@@ -54,6 +54,9 @@ class Clips(
     private val aCourt: () -> Unit = {},
 ) {
     class Clip(val id: String, val octets: Long, val archive: Boolean, val mini: Boolean, val traces: Boolean, val photo: Boolean = false)
+
+    /** Place reservee aux videos non archivees. */
+    @Volatile var octetsMax = octetsMax; private set
 
     private val serie = Coffre.aleatoire(4).hex()
     private var changements = 0L
@@ -195,6 +198,14 @@ class Clips(
         if (libre() < libreMin / 2) aCourt()
     }
 
+    /** Place que les videos non archivees peuvent prendre sur ce telephone, sans entamer la reserve. */
+    @Synchronized
+    fun possibles(): Long = maxOf(0, liste().filter { !it.archive }.sumOf { it.octets } + libre() - libreMin)
+
+    /** Change la place reservee aux videos. Une place plus petite efface aussitot ce qui depasse, sauf la video la plus recente. */
+    @Synchronized
+    fun limiter(octets: Long) { octetsMax = octets; change(); purger() }
+
     private fun aEffacer(l: List<Clip>) = l.drop(1).reversed().sortedBy { interet(it.id) }
 
     /** Fait de la place pour une video qui n'a pas pu etre ecrite. */
@@ -227,6 +238,8 @@ class Clips(
 
         /** Identifiant sans etiquette : le meme pour la copie provisoire et pour la video entiere. */
         fun souche(id: String) = id.split('-').take(4).joinToString("-")
+        /** Places proposees dans les reglages, en Go. */
+        val CHOIX = listOf(1, 2, 5, 10, 20, 30, 50, 100, 200)
         /** Videos gardees meme si autre chose remplit le telephone. */
         const val GARDEES = 20
         /** Photo, miniature et positions. */
@@ -236,7 +249,7 @@ class Clips(
         private const val PHOTO = "photo"
         private const val PROVISOIRE = "part"
         private val ANNEXES = listOf(MINI, TRACES, PHOTO)
-        private const val GO = 1_000_000_000L
+        const val GO = 1_000_000_000L
         private const val DATE_MIN = 1_767_225_600_000L // 01/01/2026
     }
 }

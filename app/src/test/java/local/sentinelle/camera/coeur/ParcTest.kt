@@ -1,0 +1,45 @@
+package local.sentinelle.camera.coeur
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ParcTest {
+    private fun e(nom: String, joignable: Boolean? = true, arme: Boolean? = true, tor: Boolean = false, refuse: Boolean = false) = Parc.Etat(nom, joignable, arme, tor, refuse)
+
+    @Test fun `la liste ignore les identifiants abimes et les doublons`() {
+        assertEquals(emptyList<String>(), Parc.lire(null)); assertEquals(emptyList<String>(), Parc.lire(""))
+        assertEquals(listOf("0", "0a1b2c3d"), Parc.lire("0,0a1b2c3d,../x,0,0A1B2C3D,"))
+        assertEquals(Parc.MAXIMUM, Parc.lire((1..20).joinToString(",") { "%08x".format(it) }).size)
+    }
+
+    @Test fun `chaque camera a sa propre adresse locale, et une adresse liberee resert`() {
+        assertEquals(1, Parc.hote(emptyList())); assertEquals(3, Parc.hote(listOf(1, 2))); assertEquals(2, Parc.hote(listOf(1, 3)))
+    }
+
+    @Test fun `noms proposes et noms saisis`() {
+        assertEquals("Caméra 1", Parc.nom(emptyList())); assertEquals("Caméra 2", Parc.nom(listOf("caméra 1", "Jardin")))
+        assertEquals("Porte du garage", Parc.nettoyer("  Porte\ndu\u0000  garage ")); assertNull(Parc.nettoyer(" \n "))
+        assertEquals(30, Parc.nettoyer("a".repeat(500))!!.length)
+    }
+
+    @Test fun `la synthese ne garde que les ameliorations et les corrections`() {
+        val t = "**Essai**\r\n\r\n## Améliorations\r\n\r\n- **Rapide :** voir [le guide](https://exemple.fr/a)\r\n- `deux`\r\n\r\n## Installer\n- autre\n### Corrections\n- trois\ntexte"
+        assertEquals("Améliorations\n• Rapide : voir le guide\n• deux\n\nCorrections\n• trois", Versions.synthese(t))
+        assertEquals("", Versions.synthese("## Améliorations\n\n## Nouveautés\n- x")); assertEquals("", Versions.synthese(""))
+        assertTrue(Versions.synthese("## Corrections\n" + "- ${"a".repeat(900)}\n".repeat(900)).length < 4_000)
+    }
+
+    @Test fun `le resume d'une seule camera garde les anciens textes`() {
+        assertEquals("Liaison active", Parc.resume(listOf(e("A")), true))
+        assertEquals("Liaison active par Tor, surveillance désarmée", Parc.resume(listOf(e("A", arme = false, tor = true)), true))
+        assertEquals("Caméra injoignable, nouvel essai…", Parc.resume(listOf(e("A", false)), true))
+        assertEquals("Ce téléphone est hors ligne", Parc.resume(listOf(e("A", false)), false))
+    }
+
+    @Test fun `le resume de plusieurs cameras nomme celles qui ont un probleme`() {
+        assertEquals("2 caméras reliées", Parc.resume(listOf(e("A"), e("B")), true))
+        assertEquals("B : injoignable. A : désarmée", Parc.resume(listOf(e("A", arme = false), e("B", false)), true))
+        assertEquals("C : plus reliée. B : connexion…", Parc.resume(listOf(e("A"), e("B", null), e("C", refuse = true)), true))
+        assertEquals("Ce téléphone est hors ligne", Parc.resume(listOf(e("A", false), e("B", false)), false))
+    }
+}

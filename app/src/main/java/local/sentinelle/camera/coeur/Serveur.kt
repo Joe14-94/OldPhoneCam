@@ -65,12 +65,16 @@ interface Appareil {
     fun choisir(faces: List<Face>)
     fun enregistrer()
     fun prolonger(durees: Durees)
+    /** Place reservee aux videos, en Go. */
+    fun reserver(go: Int)
     fun horodater(coin: Coin)
     fun trier(tri: Tri)
+    fun voir(v: Vision)
     fun ecouter(ecoute: Ecoute)
     /** Son brut 16 kHz, mono, 16 bits. */
     fun parler(pcm: ByteArray)
     fun message(nom: String): Boolean
+    fun masquer(face: Face, v: Voile)
     fun delimiter(face: Face, zones: Zones)
     fun alertesEmbarquee(): Paquet?
     /** Adresse du service cache, ou null si Tor n'est pas disponible. */
@@ -102,7 +106,7 @@ class Serveur(
     }
 
     class Reponse(val code: Int, val type: String, val corps: ByteArray = ByteArray(0),
-                  val fichier: File? = null, val entetes: List<String> = emptyList())
+                  val fichier: File? = null, val entetes: List<String> = emptyList(), val debut: Long = 0)
 
     fun demarrer() {
         Thread({
@@ -274,13 +278,24 @@ class Serveur(
                     val n = ids.map(clips::archiver)
                     return json("""{"faits":${n.count { it == Clips.Archivage.FAIT }},"plein":${Clips.Archivage.PLEIN in n}}""")
                 }
+                "/api/vision" -> appareil.voir(Vision.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/tri" -> appareil.trier(Tri.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/coin" -> appareil.horodater(Coin.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
+                "/api/voile/arriere", "/api/voile/zoom", "/api/voile/avant" -> appareil.masquer(
+                    Face.entries.first { it.code == r.chemin.substringAfterLast('/') }, Voile.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/zones/arriere", "/api/zones/zoom", "/api/zones/avant" -> appareil.delimiter(
                     faceDe(r.chemin),
                     Zones.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/micro" -> appareil.ecouter(Ecoute.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/durees" -> appareil.prolonger(Durees.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
+                "/api/place" -> {
+                    val go = String(r.corps).toIntOrNull()
+                    if (go == null || go !in Clips.CHOIX) return texte(400, "Requete invalide")
+                    // Augmenter au-dela de la place libre ne tiendrait pas ; diminuer est toujours permis.
+                    if (go * Clips.GO > maxOf(clips.possibles(), clips.octetsMax)) return texte(400, "Place insuffisante")
+                    clips.limiter(go * Clips.GO)
+                    appareil.reserver(go)
+                }
                 "/api/parler" -> { appareil.parler(r.corps); return json("{}") }
                 "/api/message" -> {
                     val nom = String(r.corps)
@@ -359,12 +374,20 @@ class Serveur(
             r.chemin.startsWith("/api/traces/") ->
                 clips.traces(r.chemin.removePrefix("/api/traces/"))?.let { Reponse(200, BINAIRE, fichier = it) } ?: texte(404, "Introuvable")
             r.chemin.startsWith("/api/clip/") ->
-                clips.fichier(r.chemin.removePrefix("/api/clip/"))?.let { Reponse(200, BINAIRE, fichier = it) } ?: texte(404, "Introuvable")
+                clips.fichier(r.chemin.removePrefix("/api/clip/"))?.let { suite(it, r.entetes["range"]) } ?: texte(404, "Introuvable")
             else -> texte(404, "Introuvable")
         }
     }
 
-    private fun etat() = appareil.etatJson().dropLast(1) + ""","stockage":${clips.resume()}}"""
+    /** Reprise d'un envoi interrompu : seule la forme « bytes=N- » est comprise, toute autre rend le fichier entier. */
+    private fun suite(f: File, demande: String?): Reponse {
+        val n = Regex("bytes=(\\d{1,12})-").matchEntire(demande ?: "")?.groupValues?.get(1)?.toLong() ?: 0
+        val total = f.length()
+        return if (n !in 1 until total) Reponse(200, BINAIRE, fichier = f)
+        else Reponse(206, BINAIRE, fichier = f, entetes = listOf("Content-Range: bytes $n-${total - 1}/$total"), debut = n)
+    }
+
+    private fun etat() = appareil.etatJson().dropLast(1) + ""","stockage":${clips.resume().dropLast(1)},"possibles":${clips.possibles()}}}"""
 
     private fun faceDe(chemin: String) = Face.entries.first { chemin.endsWith("/" + it.code) }
 
@@ -407,7 +430,7 @@ class Serveur(
     private fun texte(code: Int, t: String) = Reponse(code, "text/plain; charset=utf-8", t.toByteArray())
 
     private fun envoyer(s: Socket, r: Reponse, sansCorps: Boolean) {
-        val taille = r.fichier?.length() ?: r.corps.size.toLong()
+        val taille = r.fichier?.length()?.minus(r.debut) ?: r.corps.size.toLong()
         val tete = buildString {
             append("HTTP/1.1 ${r.code} ${if (r.code < 400) "OK" else "Erreur"}\r\n")
             append("Content-Type: ${r.type}\r\nContent-Length: $taille\r\n")
@@ -422,7 +445,7 @@ class Serveur(
         val sortie = s.getOutputStream()
         val debut = tete.toByteArray()
         if (sansCorps) sortie.write(debut)
-        else if (r.fichier != null) { sortie.write(debut); r.fichier.inputStream().use { it.copyTo(sortie, 65536) } }
+        else if (r.fichier != null) { sortie.write(debut); r.fichier.inputStream().use { it.channel.position(r.debut); it.copyTo(sortie, 65536) } }
         else sortie.write(debut + r.corps)
         sortie.flush()
     }

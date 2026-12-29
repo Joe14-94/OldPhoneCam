@@ -69,6 +69,39 @@ class VersionsTest {
     }
 }
 
+class PlaceTest {
+    @get:org.junit.Rule val dossier = org.junit.rules.TemporaryFolder()
+    private fun id(n: Int, e: String) = "20260101-0000%02d-abcd-arriere-$e".format(n)
+
+    @Test fun `reduire la place efface les videos les moins utiles et garde les archives`() {
+        val c = Clips(dossier.root, octetsMax = 1_000, libreMin = 0)
+        c.ajouter(id(1, "p"), ByteArray(100)); c.ajouter(id(2, "a"), ByteArray(100)); c.ajouter(id(3, "p"), ByteArray(100)); c.ajouter(id(4, "a"), ByteArray(100))
+        c.archiver(id(2, "a"))
+        val avant = c.resume()
+        c.limiter(150)
+        assertEquals(150, c.octetsMax)
+        // La plus recente reste toujours : ici, elle occupe seule la place permise.
+        assertEquals(listOf(id(4, "a"), id(2, "a")), c.liste().map { it.id })
+        assertTrue("\"octetsMax\":150" in c.resume()); assertNotEquals(avant, c.resume())
+        c.limiter(1_000); c.ajouter(id(5, "p"), ByteArray(100)); assertEquals(3, c.liste().size)
+    }
+    @Test fun `la place possible compte les videos mais ni les archives ni la reserve`() {
+        val c = Clips(dossier.root, octetsMax = 1_000, libreMin = 300, libre = { 1_000 })
+        c.ajouter(id(1, "p"), ByteArray(100)); c.ajouter(id(2, "p"), ByteArray(50)); c.archiver(id(2, "p"))
+        assertEquals(800, c.possibles())
+    }
+    @Test fun `une alerte indique sa video, meme apres un redemarrage`() {
+        val f = java.io.File(dossier.root, "alertes.txt"); val a = Alertes(garde = f)
+        a.ajouter(Alertes.MOUVEMENT, "personne", null, "20260101-000001-abcd-arriere"); a.ajouter(Alertes.BRUIT); a.ajouter(Alertes.PANNE)
+        for (j in listOf(a.attendre(a.instance, 0, 0), Alertes(garde = f).attendre(a.instance, 0, 0))) {
+            assertTrue(j, "\"clip\":\"20260101-000001-abcd-arriere\",\"objet\":\"personne\"}" in j)
+            assertEquals("la panne n'a pas de video", 2, Regex("\"clip\"").findAll(j).count())
+        }
+        // Fichier ecrit par la version 0.18.0, sans video.
+        f.writeText("1\nabc\n1 mouvement 5 personne "); assertTrue("\"clip\":\"\"" in Alertes(garde = f).attendre("abc", 0, 0))
+    }
+}
+
 class WavTest {
     private fun simple(hz: Int, voies: Int, sons: ShortArray, taille: Int = sons.size * 2, bits: Int = 16): ByteArray {
         val b = java.nio.ByteBuffer.allocate(54 + sons.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)

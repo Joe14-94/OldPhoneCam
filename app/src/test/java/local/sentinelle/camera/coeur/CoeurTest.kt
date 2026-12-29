@@ -159,6 +159,10 @@ class SonTest {
         fun essai(s: Sensibilite) = calme(-65f).let { d -> (releve + releve).any { d.analyser(it.toFloat(), s.marge!!, it + 2f) } }
         assertFalse(essai(Sensibilite.FAIBLE)); assertFalse(essai(Sensibilite.MOYENNE)); assertTrue(essai(Sensibilite.FORTE))
         // Une vitre ou une porte claquee, et des cris, restent reperes.
+        assertFalse(essai(Sensibilite.TRES_FAIBLE))
+        assertFalse(calme(-65f).entendre(-25f, Sensibilite.TRES_FAIBLE.marge!!)); assertTrue(calme(-65f).entendre(-15f, Sensibilite.TRES_FAIBLE.marge!!))
+        // Lieu bruyant : le seuil ne depasse jamais ce que le micro peut mesurer.
+        assertEquals(-4f, DetecteurSon.seuil(-30f, Sensibilite.TRES_FAIBLE.marge!!)); assertEquals(Ecoute(Sensibilite.TRES_FAIBLE, true), Ecoute.lire("tres-faible,1"))
         assertTrue(calme(-65f).entendre(-25f, Sensibilite.MOYENNE.marge!!))
         val d = calme(-65f); assertTrue((1..8).any { d.entendre(-37f, Sensibilite.MOYENNE.marge!!) })
     }
@@ -589,13 +593,19 @@ class ServeurTest {
         @Volatile var ecoute = Ecoute.DEFAUT
         override fun ecouter(ecoute: Ecoute) { this.ecoute = ecoute }
         @Volatile var durees = Durees.DEFAUT
+        @Volatile var place = 0
+        override fun reserver(go: Int) { place = go }
         override fun prolonger(durees: Durees) { this.durees = durees }
         @Volatile var coin = Coin.DEFAUT
         override fun horodater(coin: Coin) { this.coin = coin }
         @Volatile var tri = Tri.DEFAUT
+        var vision = Vision.DEFAUT
+        override fun voir(v: Vision) { vision = v }
         override fun trier(tri: Tri) { this.tri = tri }
+        val voiles = java.util.concurrent.ConcurrentHashMap<Face, Voile>()
+        override fun masquer(face: Face, v: Voile) { voiles[face] = v }
         override fun delimiter(face: Face, zones: Zones) { this.zones[face] = zones }
-        override fun etatJson() = """{"version":"demo","arme":$arme,"disponibles":["arriere","zoom","avant"],"choisis":[${faces.joinToString(",") { "\"${it.code}\"" }}],"detectionSon":"${ecoute.detection.code}","sonVideo":${ecoute.son},"etatMicro":"actif","fond":-50,"pointe":-44,"seuil":-32,"dernierBruit":0,"avant":${durees.avant},"apres":${durees.apres},"coin":"${coin.code}","tri":"${tri.code}","secteur":true,"cameras":[${faces.joinToString(",") { """{"face":"${it.code}","etat":"simulation","rotation":$angle,"zones":"${(zones[it] ?: Zones.TOUT).texte}"}""" }}],"batterie":55,"temperature":29,"libre_go":48}"""
+        override fun etatJson() = """{"version":"demo","arme":$arme,"disponibles":["arriere","zoom","avant"],"choisis":[${faces.joinToString(",") { "\"${it.code}\"" }}],"detectionSon":"${ecoute.detection.code}","sonVideo":${ecoute.son},"etatMicro":"actif","fond":-50,"pointe":-44,"seuil":-32,"dernierBruit":0,"avant":${durees.avant},"apres":${durees.apres},"coin":"${coin.code}","tri":"${tri.code}","vision":"${vision.code}","secteur":true,"cameras":[${faces.joinToString(",") { """{"face":"${it.code}","etat":"simulation","rotation":$angle,"zones":"${(zones[it] ?: Zones.TOUT).texte}","voile":"${(voiles[it] ?: Voile.AUCUN).texte}"}""" }}],"batterie":55,"temperature":29,"libre_go":48}"""
         override fun choisir(faces: List<Face>) { this.faces = faces }
         override fun image(face: Face) = if (arme && face in faces) photo else null
         override fun armer(actif: Boolean) { arme = actif }
@@ -636,7 +646,7 @@ class ServeurTest {
         val acces = Coffre.deriver(PHRASE, c.sel, c.iterations).copyOfRange(32, 64).hex()
         val cookie = post(p, "/api/connexion", acces).lines().first { it.startsWith("Set-Cookie") }.substringAfter(": ").substringBefore(';')
         fun demande(chemin: String, corps: String) = post(p, chemin, corps, "X-Sentinelle: 1\r\nCookie: $cookie")
-        for (u in listOf("/api/archiver", "/api/desarchiver", "/api/coin", "/api/tri")) {
+        for (u in listOf("/api/archiver", "/api/desarchiver", "/api/coin", "/api/tri", "/api/vision")) {
             assertTrue(post(p, u, ID).startsWith("HTTP/1.1 401")); assertTrue(demande(u, "../x").startsWith("HTTP/1.1 400"))
         }
         assertTrue("\"archive\":false" in get(p, "/api/clips", cookie))
@@ -646,7 +656,10 @@ class ServeurTest {
         assertTrue("\"archives\":1" in get(p, "/api/etat", cookie))
         assertTrue("\"faits\":1" in demande("/api/desarchiver", ID))
         assertTrue("\"supprimes\":1" in demande("/api/supprimer", ID))
+        demande("/api/vision", "faible"); assertEquals(Vision.FAIBLE, a.vision)
         demande("/api/tri", "utiles"); assertEquals(Tri.UTILES, a.tri)
+        for (t in listOf("", "0", "-5", "3", "abc")) assertTrue(t, demande("/api/place", t).startsWith("HTTP/1.1 400"))
+        assertTrue(demande("/api/place", "5").startsWith("HTTP/1.1 200")); assertEquals(5, a.place)
         demande("/api/coin", "haut-droite"); assertEquals(Coin.HAUT_DROITE, a.coin)
     }
 
@@ -751,6 +764,11 @@ class ServeurTest {
         val cookie = ligne.substringAfter(": ").substringBefore(';')
         assertTrue(ID in get(p, "/api/clips", cookie))
         assertTrue(get(p, "/api/clip/$ID", cookie).length > 100_000)
+        // Reprise d'un envoi coupe : la fin du fichier, a l'octet pres.
+        fun corps(plage: String) = brut(p, "GET /api/clip/$ID HTTP/1.1\r\nCookie: $cookie\r\n$plage\r\n").let { it.substringBefore("\r\n\r\n") to it.substringAfter("\r\n\r\n") }
+        val (_, entier) = corps(""); val (tete, fin) = corps("Range: bytes=1000-\r\n")
+        assertTrue(tete, tete.startsWith("HTTP/1.1 206") && "Content-Range: bytes 1000-" in tete); assertEquals(entier.drop(1000), fin)
+        for (x in listOf("bytes=0-", "bytes=999999999-", "bytes=5-9", "x")) assertTrue(x, corps("Range: $x\r\n").first.startsWith("HTTP/1.1 200"))
         assertTrue(get(p, "/api/clip/../reglages", cookie).startsWith("HTTP/1.1 404"))
         assertTrue(get(p, "/api/alertes/x/0", cookie).startsWith("HTTP/1.1 401"))
         assertTrue(post(p, "/api/jumeler").startsWith("HTTP/1.1 401"))
@@ -773,6 +791,8 @@ class ServeurTest {
         assertTrue("\"supprimes\":1" in post(p, "/api/supprimer", ID, auth))
         assertFalse(ID in get(p, "/api/clips", cookie))
         assertTrue(post(p, "/api/zones/avant", "0".repeat(192), auth).startsWith("HTTP/1.1 400"))
+        assertTrue(post(p, "/api/voile/avant", "2".repeat(192), auth).startsWith("HTTP/1.1 400")); assertTrue(post(p, "/api/voile/avant", "0".repeat(192)).startsWith("HTTP/1.1 401"))
+        assertTrue(post(p, "/api/voile/avant", "1" + "0".repeat(191), auth).startsWith("HTTP/1.1 200")); assertEquals('1', a.voiles[Face.AVANT]!!.texte[0])
         assertTrue(post(p, "/api/zones/avant", "01".repeat(96), auth).startsWith("HTTP/1.1 200"))
         assertEquals("01".repeat(96), a.zones[Face.AVANT]!!.texte)
         for (t in listOf("", "4", "0,5", "5,7", "61,5", "-5,5", "5,5,5", "a,b"))
@@ -882,6 +902,14 @@ class ServeurTest {
         val s = Serveur(prise, c, clips, faux, Sessions(), alertes) {
             File("src/main/assets/web/$it").takeIf(File::isFile)?.readBytes()
         }
-        s.demarrer(); Thread.sleep(duree * 1000); s.arreter()
+        s.demarrer()
+        // Une alerte, dont la video n'arrive que quelques secondes plus tard.
+        val souche = java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(java.util.Date()) + "-abcd-arriere"
+        val n = alertes.ajouter(Alertes.MOUVEMENT, "personne", null, souche) { photo }
+        File("build/demo-alerte.txt").writeText("#alerte/${alertes.instance}/$n/${System.currentTimeMillis()}/personne/$souche")
+        val fin = System.nanoTime() + duree * 1_000_000_000
+        while (!File("build/demo-video").delete() && System.nanoTime() < fin) Thread.sleep(200)
+        "$souche-p".let { clips.ajouter(it, c.chiffrerClip(it, video), null, photo = photo?.let { p -> c.chiffrerPhoto(it, p) }) }
+        Thread.sleep(maxOf(0, (fin - System.nanoTime()) / 1_000_000)); s.arreter()
     }
 }

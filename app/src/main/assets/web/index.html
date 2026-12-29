@@ -65,8 +65,10 @@
     <div class="onglet" id="page-videos" hidden>
       <section id="visionneuse" aria-label="Lecture de la vidéo" hidden>
         <div id="cadreVideo">
-          <video id="lecteur" controls controlslist="nodownload" playsinline></video>
+          <video id="lecteur" controls controlslist="nodownload" playsinline preload="auto"></video>
           <div id="reperes" aria-hidden="true"></div>
+          <div id="attenteVideo" hidden><p id="texteAttente"></p><progress id="avanceVideo" max="100" aria-label="Chargement de la vidéo"></progress></div>
+          <button id="demarrer" hidden>▶ Lire</button>
           <button id="sortirPlein">Quitter le plein écran</button>
         </div>
         <div id="frise" aria-hidden="true"></div>
@@ -132,9 +134,15 @@
           <select id="avant"><option value="5">5 secondes</option><option value="10">10 secondes</option><option value="30">30 secondes</option><option value="60">60 secondes</option></select></div>
         <div class="choix"><label for="apres">Après le mouvement</label>
           <select id="apres"><option value="5">5 secondes</option><option value="10">10 secondes</option><option value="30">30 secondes</option><option value="60">60 secondes</option></select></div>
+        <div class="choix"><label for="vision">Sensibilité de l'image</label>
+          <select id="vision" aria-describedby="aideVision"><option value="faible">Faible</option><option value="normale">Normale</option><option value="elevee">Élevée</option></select></div>
+        <p id="aideVision" class="aide"></p>
         <div class="choix"><label for="garder">Mouvements à garder</label>
           <select id="garder" aria-describedby="aideGarder"><option value="tout">Tous</option><option value="utiles">Personnes et véhicules</option></select></div>
         <p id="aideGarder" class="aide"></p>
+        <div class="choix"><label for="place">Espace pour les vidéos</label>
+          <select id="place" aria-describedby="aidePlace"></select></div>
+        <p id="aidePlace" class="aide"></p>
         <div class="choix"><label for="coin">Date et heure dans l'image</label>
           <select id="coin"><option value="haut-gauche">En haut à gauche</option><option value="haut-droite">En haut à droite</option><option value="bas-gauche">En bas à gauche</option><option value="bas-droite">En bas à droite</option></select></div>
       </section>
@@ -145,7 +153,8 @@
           <label class="choix"><span>Alerter et filmer en cas de bruit</span><input type="checkbox" role="switch" id="detecterSon"></label>
           <label class="choix"><span>Enregistrer le son dans les vidéos</span><input type="checkbox" role="switch" id="sonVideo"></label>
           <div class="choix" id="choixSensibilite"><label for="sensibilite">Sensibilité au bruit</label>
-            <select id="sensibilite"><option value="faible">Faible</option><option value="moyenne">Moyenne</option><option value="forte">Élevée</option></select></div>
+            <select id="sensibilite" aria-describedby="aideSensibilite"><option value="tres-faible">Très faible</option><option value="faible">Faible</option><option value="moyenne">Moyenne</option><option value="forte">Élevée</option></select></div>
+          <p id="aideSensibilite" class="aide"></p>
           <p id="ecouteEnCours" class="aide"></p>
         </fieldset>
       </section>
