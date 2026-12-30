@@ -8,7 +8,9 @@ import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import android.widget.ImageView
+import local.sentinelle.camera.coeur.Activite
 import local.sentinelle.camera.coeur.Famille
 import local.sentinelle.camera.coeur.Historique
 import local.sentinelle.camera.coeur.Recu
@@ -23,6 +25,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.concurrent.thread
 
 /** Historique de chaque camera, chiffre par une cle materielle d'Android qui ne sort pas de ce telephone. */
 object Historiques {
@@ -52,7 +55,7 @@ object Historiques {
     }
 }
 
-/** Alertes recues, par jour, avec leur photo. Rien n'est demande a la camera. */
+/** Alertes recues, avec leur photo, gardees sur ce telephone. Et activite de chaque camera, demandee a la camera a chaque ouverture. */
 class Journal : Activity() {
     private class Ligne(val camera: String, val nom: String, val recu: Recu)
 
@@ -62,6 +65,13 @@ class Journal : Activity() {
     private var camera: String? = null
     private var montrees = LOT
     private var toutes = emptyList<Ligne>()
+    private var activite = false
+    private var tri = Activite.Tri.TOUT
+    /** Journal recu de chaque camera, garde en memoire tant que l'ecran est ouvert. */
+    private val journaux = HashMap<String, Recus>()
+    private val enCours = HashSet<String>()
+
+    private class Recus(val lignes: List<Activite>, val moi: String?, /** Ce qui a empeche la derniere lecture, ou null. */ val souci: String?)
     /** Change a chaque dessin : une photo en retard ne se pose pas sur une autre page. */
     private var dessin = 0
 
@@ -71,10 +81,12 @@ class Journal : Activity() {
         famille = Famille.entries.getOrElse(etat?.getInt("famille") ?: 0) { Famille.TOUT }
         camera = etat?.getString("camera")
         montrees = etat?.getInt("montrees") ?: LOT
+        activite = etat?.getBoolean("activite") ?: false
+        tri = Activite.Tri.entries.getOrElse(etat?.getInt("tri") ?: 0) { Activite.Tri.TOUT }
     }
 
-    override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putInt("famille", famille.ordinal); o.putString("camera", camera); o.putInt("montrees", montrees) }
-    override fun onStart() { super.onStart(); lire() }
+    override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putInt("famille", famille.ordinal); o.putString("camera", camera); o.putInt("montrees", montrees); o.putBoolean("activite", activite); o.putInt("tri", tri.ordinal) }
+    override fun onStart() { super.onStart(); lire(); if (activite) demander() }
     override fun onDestroy() { fil.shutdownNow(); super.onDestroy() }
 
     private fun lire() = fil.execute {
@@ -89,10 +101,12 @@ class Journal : Activity() {
         val n = ++dessin
         val connues = Cameras.liste(this)
         if (camera !in connues) camera = null
+        if (activite) { dessinerActivite(connues); return }
         val vues = toutes.filter { (camera == null || it.camera == camera) && famille.garde(it.recu) }
         page.vider()
         page.barre(Onglet.BARRE, Onglet.HISTORIQUE.ordinal, ::aller)
         page.entete("Historique", "Gardé ${Historique.JOURS} jours, chiffré sur ce téléphone")
+        choisirVue()
         page.carte()
         page.choix("Afficher", Famille.entries.map { it.nom }, famille.ordinal) { famille = Famille.entries[it]; recommencer() }
         if (connues.size > 1) page.choix("Caméra", listOf("Toutes") + connues.map { Reglages(this, it).nom }, connues.indexOf(camera) + 1) { camera = connues.getOrNull(it - 1); recommencer() }
@@ -117,6 +131,60 @@ class Journal : Activity() {
                 .setPositiveButton("Effacer") { _, _ -> fil.execute { connues.forEach { Historiques.de(this, it).effacer() }; runOnUiThread { if (!isDestroyed) lire() } } }
                 .setNegativeButton("Annuler", null).show()
         }
+    }
+
+    private fun choisirVue() = page.vues(listOf("Alertes", "Accès et activité"), if (activite) 1 else 0) { activite = it == 1; if (activite) demander(); recommencer() }
+
+    /** Une camera lente ou injoignable ne retarde pas les autres. */
+    private fun demander() {
+        for (id in Cameras.liste(this)) {
+            if (!enCours.add(id)) continue
+            val ancien = journaux[id]
+            thread(name = "activite", isDaemon = true) {
+                val avant = ancien?.lignes ?: emptyList()
+                val r = try {
+                    val jeton = Reglages(this, id).acces()?.first
+                    val l = jeton?.let { Liaison(Route.de(this, id).adresse(), Reglages(this, id).empreinte).activite(it) }
+                    if (l == null) Recus(emptyList(), null, "Ouvrez cette caméra une fois depuis l'accueil, puis revenez ici.") else Recus(l, identifiant(jeton), null)
+                } catch (e: Exception) {
+                    Log.w("Journal", "Activite non recue : ${e.javaClass.simpleName}")
+                    Recus(avant, ancien?.moi, "Caméra injoignable." + if (avant.isEmpty()) "" else " Voici ce qu'elle avait envoyé.")
+                }
+                runOnUiThread { enCours.remove(id); if (!isDestroyed) { journaux[id] = r; if (activite) dessiner() } }
+            }
+        }
+    }
+
+    private fun dessinerActivite(connues: List<String>) {
+        page.vider()
+        page.barre(Onglet.BARRE, Onglet.HISTORIQUE.ordinal, ::aller)
+        page.entete("Historique", "Qui ouvre vos caméras, les active ou les désactive")
+        choisirVue()
+        page.carte()
+        page.choix("Afficher", Activite.Tri.entries.map { it.nom }, tri.ordinal) { tri = Activite.Tri.entries[it]; recommencer() }
+        if (connues.size > 1) page.choix("Caméra", listOf("Toutes") + connues.map { Reglages(this, it).nom }, connues.indexOf(camera) + 1) { camera = connues.getOrNull(it - 1); recommencer() }
+        page.texte("Ce journal est gardé par chaque caméra, qui doit donc être joignable. La référence est celle que donne l'appareil. Par Tor, l'adresse d'origine est inconnue.")
+
+        val choisies = connues.filter { camera == null || it == camera }
+        for (id in choisies) {
+            val nom = Reglages(this, id).nom
+            journaux[id]?.souci?.let { page.fort(nom, 16f); page.texte(it) }
+            if (id in enCours && journaux[id] == null) page.texte("$nom : lecture en cours…")
+        }
+        if (choisies.any { journaux[it]?.souci != null && it !in enCours }) page.second("Réessayer") { demander(); dessiner() }
+
+        val vues = choisies.flatMap { id -> journaux[id]?.lignes.orEmpty().filter { it.garde(tri) }.map { id to it } }.sortedByDescending { it.second.fin }
+        if (vues.isEmpty() && choisies.any { journaux[it]?.souci == null && journaux[it] != null }) page.texte("Rien de ce type dans le journal.")
+        var jour = ""
+        val heure = DateFormat.getTimeInstance(DateFormat.SHORT)
+        for ((id, x) in vues.take(montrees)) {
+            val j = jour(x.fin)
+            if (j != jour) { jour = j; page.carte(j) }
+            page.fort(x.titre, 16f)
+            val depuis = if (jour(x.debut) == j) heure.format(Date(x.debut)) else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(x.debut))
+            page.texte(listOfNotNull(heure.format(Date(x.fin)), if (connues.size > 1) Reglages(this, id).nom else null, x.detail(journaux[id]?.moi), if (x.fois > 1) "${x.fois} fois depuis $depuis" else null).joinToString(" · "))
+        }
+        if (vues.size > montrees) { page.carte(); page.second("Afficher les ${minOf(LOT, vues.size - montrees)} suivantes") { montrees += LOT; dessiner() } }
     }
 
     private fun aller(n: Int) {

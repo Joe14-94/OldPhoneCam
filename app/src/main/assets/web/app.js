@@ -173,7 +173,11 @@ function choisirDroits(a, nom, liste) {
 const ACCES = { phrase: 'Phrase secrète correcte', qr: 'Téléphone relié par QR code', reconnu: 'Ouverture par un téléphone reconnu', active: 'Surveillance activée', desactive: 'Surveillance désactivée',
   'phrase-refusee': 'Phrase secrète incorrecte', bloque: 'Essai pendant le blocage', 'qr-refuse': 'QR code expiré ou déjà utilisé', inconnu: 'Téléphone inconnu, retiré, ou session expirée' };
 let journal = [], lignesJournal = 10;
+// Alertes montre ce journal dans son onglet Historique. Une ancienne version, un navigateur ou le téléphone-caméra le gardent ici.
+const journalAilleurs = !!(coffreAndroid && coffreAndroid.journal && coffreAndroid.journal());
+$('carteJournal').hidden = journalAilleurs;
 async function montrerJournal() {
+  if (journalAilleurs) return;
   const r = await appel('/api/connexions');
   if (!r.ok) return;
   journal = await r.json(); dessinerJournal();

@@ -145,6 +145,15 @@ class Page(private val a: Activity) {
 
     fun principal(t: String, action: (Button) -> Unit) = poser(bouton(t, "sur_action", "action", action), 14)
     fun second(t: String, action: (Button) -> Unit) = poser(bouton(t, "action", "voile", action), 10)
+    /** Vues d'une meme page, cote a cote : celle qui est affichee est pleine. */
+    fun vues(noms: List<String>, actuelle: Int, action: (Int) -> Unit) {
+        val l = LinearLayout(a)
+        noms.forEachIndexed { n, nom ->
+            l.addView(bouton(nom, if (n == actuelle) "sur_action" else "action", if (n == actuelle) "action" else "voile") { if (n != actuelle) action(n) }.apply { isSelected = n == actuelle },
+                LinearLayout.LayoutParams(0, -1, 1f).apply { if (n > 0) marginStart = dp(10) })
+        }
+        poser(l, 14)
+    }
     /** Deux boutons de meme importance, cote a cote. */
     fun paire(t1: String, a1: () -> Unit, t2: String, a2: () -> Unit) {
         val l = LinearLayout(a)

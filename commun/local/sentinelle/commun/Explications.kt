@@ -60,7 +60,7 @@ object Explications {
             "Un téléphone relié peut en inviter un autre. Chaque téléphone a son propre accès, que vous pouvez retirer sans toucher aux autres. La clé qui ouvre les vidéos est la même pour tous.\n\n" +
             "Ne montrez ce code qu'à la personne à qui vous donnez accès : elle pourra voir la caméra, lire toutes les vidéos et modifier les réglages.",
         "4. Le journal des connexions" to
-            "Les réglages de la caméra listent les connexions réussies et refusées, avec leur date, leur chemin et la référence du téléphone quand il la donne. Ils listent aussi chaque activation ou désactivation de la surveillance. Cette référence aide à s'y retrouver, mais un appareil peut mentir. Ni la phrase ni les clés essayées n'y sont notées. Par Tor, l'adresse d'origine est inconnue.",
+            "Dans Alertes, Historique puis « Accès et activité » liste les connexions réussies et refusées, avec leur date, leur chemin et la référence du téléphone quand il la donne. La liste montre aussi chaque activation ou désactivation de la surveillance. Cette référence aide à s'y retrouver, mais un appareil peut mentir. Ni la phrase ni les clés essayées n'y sont notées. Par Tor, l'adresse d'origine est inconnue.",
         "Par le Wi-Fi, à la maison" to
             "Les deux téléphones se parlent directement, sans passer par Internet. N'ouvrez aucun port sur votre box : OldPhoneCam n'en a pas besoin.",
         "Par Tor, à distance (inclus et automatique)" to

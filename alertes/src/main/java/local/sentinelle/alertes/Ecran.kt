@@ -791,6 +791,10 @@ class Pont(private val contexte: Context, private val ici: Boolean, private val 
     @JavascriptInterface
     fun ici() = ici
 
+    /** Vrai si l'Historique d'Alertes montre deja le journal de cette camera : la page ne le repete pas. */
+    @JavascriptInterface
+    fun journal() = !ici
+
     @JavascriptInterface
     fun version(): String = Installation.nom(contexte)
 

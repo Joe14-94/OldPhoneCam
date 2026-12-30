@@ -18,8 +18,8 @@ android {
         minSdk = 30
         // 34 volontairement : cibler 35 interdit de lancer la camera au demarrage.
         targetSdk = 34
-        versionCode = 40
-        versionName = "0.28.0"
+        versionCode = 41
+        versionName = "0.29.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {

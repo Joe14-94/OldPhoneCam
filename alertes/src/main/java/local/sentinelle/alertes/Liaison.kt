@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import local.sentinelle.camera.coeur.Activite
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Invitation
 import local.sentinelle.camera.coeur.Parc
@@ -13,6 +14,7 @@ import local.sentinelle.camera.coeur.base32
 import local.sentinelle.camera.coeur.depuisHex
 import local.sentinelle.camera.coeur.hex
 import local.sentinelle.commun.ServiceTor
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -203,6 +205,9 @@ class CameraLocale(val adresse: String, val empreinte: String) {
     }
 }
 
+/** Nom que la camera donne a ce telephone dans ses listes. Il ne donne aucun acces. */
+fun identifiant(jeton: String) = Coffre.sha256(jeton.toByteArray()).hex().take(16)
+
 /** Un seul objet : Android ne reutilise une liaison ouverte que si son verificateur est le meme. */
 private val SANS_NOM = HostnameVerifier { _, _ -> true }
 
@@ -251,9 +256,21 @@ class Liaison(private val adresse: String, private val empreinte: String?) {
     /** Vrai si la camera a accepte d'activer ou de couper la surveillance. */
     fun armer(jeton: String, actif: Boolean) = appeler(if (actif) "/api/armer" else "/api/desarmer", "", mapOf("Cookie" to "sentinelle=$jeton")).code == 200
 
+    /** Journal de la camera : connexions, refus, activations. Null si elle ne reconnait plus cet acces. */
+    fun activite(jeton: String): List<Activite>? {
+        val r = appeler("/api/connexions", entetes = mapOf("Cookie" to "sentinelle=$jeton"))
+        if (r.code == 401) return null
+        if (r.code != 200) throw IOException("réponse ${r.code}")
+        val l = JSONArray(r.texte)
+        return (0 until minOf(l.length(), 1_000)).map { n ->
+            val x = l.getJSONObject(n)
+            Activite(x.getString("acces"), x.getBoolean("reussi"), x.getString("origine").take(70), x.getString("telephone").take(64), x.optString("modele").take(40), x.getLong("debut"), x.getLong("fin"), x.getInt("fois"))
+        }
+    }
+
     /** La camera oublie ce telephone : session, alertes et cle Tor. */
     fun revoquer(jeton: String) =
-        appeler("/api/revoquer", Coffre.sha256(jeton.toByteArray()).hex().take(16), mapOf("Cookie" to "sentinelle=$jeton")).code == 200
+        appeler("/api/revoquer", identifiant(jeton), mapOf("Cookie" to "sentinelle=$jeton")).code == 200
 
     class Reponse(val code: Int, val texte: String, val cookie: String?)
 

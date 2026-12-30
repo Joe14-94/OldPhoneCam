@@ -1,5 +1,11 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.29.0
+
+### Améliorations
+
+- **Accès et activité :** le journal des connexions, des refus et des activations passe des réglages de la caméra à l'onglet Historique d'Alertes, pour toutes les caméras à la fois. Il se trie par type et par caméra. Dans un navigateur ou sur le téléphone-caméra, il reste dans les réglages.
+
 ## 0.28.0
 
 ### Améliorations
