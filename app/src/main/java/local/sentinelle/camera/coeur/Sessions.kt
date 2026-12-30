@@ -1,15 +1,16 @@
 package local.sentinelle.camera.coeur
 
-/** Telephone reconnu durablement. La camera ne garde que l'empreinte de son jeton. [parrain] : telephone qui l'a invite, ou vide. */
-class Souvenir(val empreinte: String, val application: Boolean, val cree: Long, val vu: Long, val parrain: String = "") {
+/** Telephone reconnu durablement. La camera ne garde que l'empreinte de son jeton. [parrain] : telephone qui l'a invite, ou vide. [consultation] : il regarde, mais ne change rien. */
+class Souvenir(val empreinte: String, val application: Boolean, val cree: Long, val vu: Long, val parrain: String = "", val consultation: Boolean = false) {
     val id get() = empreinte.take(16)
-    val texte get() = "$empreinte:${if (application) 1 else 0}:$cree:$vu" + if (parrain.isEmpty()) "" else ":$parrain"
+    val texte get() = "$empreinte:${if (application) 1 else 0}:$cree:$vu" + if (consultation) ":$parrain:consultation" else if (parrain.isEmpty()) "" else ":$parrain"
+    fun copie(vu: Long = this.vu, consultation: Boolean = this.consultation) = Souvenir(empreinte, application, cree, vu, parrain, consultation)
 
     companion object {
         fun lire(t: String): Souvenir? {
             val m = t.split(':')
-            if (m.size !in 4..5 || m[0].length != 64) return null
-            return Souvenir(m[0], m[1] == "1", m[2].toLongOrNull() ?: return null, m[3].toLongOrNull() ?: return null, m.getOrElse(4) { "" })
+            if (m.size !in 4..6 || m.size == 6 && m[5] != "consultation" || m[0].length != 64) return null
+            return Souvenir(m[0], m[1] == "1", m[2].toLongOrNull() ?: return null, m[3].toLongOrNull() ?: return null, m.getOrElse(4) { "" }, m.size == 6)
         }
     }
 }
@@ -79,7 +80,7 @@ class Sessions(
             val s = souvenirs[n]
             // Date de derniere visite, ecrite au plus une fois par heure.
             if (maintenant() - s.vu !in 0..3_600_000L) {
-                souvenirs[n] = Souvenir(cle, s.application, s.cree, maintenant(), s.parrain)
+                souvenirs[n] = s.copie(vu = maintenant())
                 enregistrer(souvenirs.toList())
             }
             return true
@@ -104,6 +105,19 @@ class Sessions(
     fun identifiant(jeton: String?): String? {
         val cle = Coffre.sha256((jeton ?: return null).toByteArray()).hex()
         return souvenirs.firstOrNull { it.empreinte == cle }?.id
+    }
+
+    /** Vrai si ce telephone peut seulement regarder. Une session ouverte par la phrase secrete a toujours un acces complet. */
+    @Synchronized
+    fun consultation(id: String?): Boolean = id != null && souvenirs.any { it.id == id && it.consultation }
+
+    /** Faux si le telephone est inconnu. */
+    @Synchronized
+    fun limiter(id: String, consultation: Boolean): Boolean {
+        val n = souvenirs.indexOfFirst { it.id == id }
+        if (n < 0) return false
+        if (souvenirs[n].consultation != consultation) { souvenirs[n] = souvenirs[n].copie(consultation = consultation); enregistrer(souvenirs.toList()) }
+        return true
     }
 
     @Synchronized

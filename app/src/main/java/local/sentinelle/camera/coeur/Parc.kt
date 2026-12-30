@@ -20,7 +20,9 @@ object Parc {
     /** Nom saisi, sur une ligne et assez court pour une notification. Null s'il est vide. */
     fun nettoyer(nom: String): String? = nom.replace(Regex("[\\p{C}\\s]+"), " ").trim().take(30).trim().ifEmpty { null }
 
-    class Etat(val nom: String, val joignable: Boolean?, val arme: Boolean?, val parTor: Boolean, val refuse: Boolean = false, val batterie: Int? = null, val secteur: Boolean? = null)
+    class Etat(val nom: String, val joignable: Boolean?, val arme: Boolean?, val parTor: Boolean, val refuse: Boolean = false, val batterie: Int? = null, val secteur: Boolean? = null,
+        /** Notifications de cette camera coupees sur ce telephone. */ val muette: Boolean = false,
+        /** Ce telephone regarde, mais ne peut rien changer sur la camera. */ val consultation: Boolean = false)
 
     /** Etat court pour le tableau de bord. Second element : tout va bien, un probleme, ou null si on ne sait pas encore. */
     fun statut(e: Etat): Pair<String, Boolean?> {
@@ -63,7 +65,7 @@ object Parc {
             e.joignable == true -> (if (e.parTor) "Liaison active par Tor" else "Liaison active") + if (e.arme == false) ", surveillance désactivée" else ""
             e.joignable == false -> if (enLigne) "Caméra injoignable, nouvel essai…" else "Ce téléphone est hors ligne"
             else -> "Connexion à la caméra…"
-        }
+        } + if (e.muette && !e.refuse) " · notifications coupées" else ""
         if (l.isEmpty()) return "Aucune caméra"
         val absentes = l.filter { it.joignable == false && !it.refuse }
         if (!enLigne && absentes.isNotEmpty()) return "Ce téléphone est hors ligne"
@@ -73,6 +75,7 @@ object Parc {
         dire(l.filter { it.refuse }, "plus reliée")
         dire(l.filter { it.joignable == null && !it.refuse }, "connexion…")
         dire(l.filter { it.joignable == true && it.arme == false }, "désactivée")
+        dire(l.filter { it.muette && !it.refuse }, "notifications coupées")
         return if (t.isEmpty()) "${l.size} caméras reliées" else t.joinToString(". ")
     }
 }

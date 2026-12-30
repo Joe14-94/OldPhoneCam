@@ -164,6 +164,10 @@ class Journal(private val fichier: File? = null, private val maintenant: () -> L
         } catch (_: Exception) {}
     }
 
+    /** Derniere reference donnee par ce telephone, ou un texte vide. */
+    @Synchronized
+    fun modeleDe(telephone: String) = lignes.filter { it.telephone == telephone && it.modele.isNotEmpty() }.maxByOrNull { it.fin }?.modele ?: ""
+
     /** Du plus recent au plus ancien. */
     @Synchronized
     fun json() = lignes.sortedByDescending { it.fin }.joinToString(",", "[", "]") {

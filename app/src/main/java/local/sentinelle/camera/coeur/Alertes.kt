@@ -132,6 +132,13 @@ class Jumelages(initial: List<String>, private val enregistrer: (List<String>) -
         return empreintes.any { it.substringBefore(':') == e }
     }
 
+    /** Telephone auquel ce jeton est rattache, ou null. */
+    @Synchronized
+    fun telephone(jeton: String?): String? {
+        val e = Coffre.sha256((jeton ?: return null).toByteArray()).hex()
+        return empreintes.firstOrNull { it.substringBefore(':') == e }?.substringAfter(':', "")?.ifEmpty { null }
+    }
+
     /** Rattache un jumelage au telephone qui le presente, y compris ceux d'avant la version 0.7.0. */
     @Synchronized
     fun lier(jeton: String?, telephone: String) {

@@ -132,10 +132,12 @@ class Reglages(c: Context, val id: String) {
     val jeton: String get() = p.getString("jeton", "")!!
     val jumele: Boolean get() = jeton.isNotEmpty()
     fun jumeler(adresse: String, empreinte: String, jeton: String) {
-        p.edit().putString("adresse", adresse).putString("empreinte", empreinte).putString("jeton", jeton).remove("lu").remove("refuse").remove("android").commit()
+        p.edit().putString("adresse", adresse).putString("empreinte", empreinte).putString("jeton", jeton).remove("lu").remove("refuse").remove("android").remove("muette").commit()
     }
     /** La camera ne reconnait plus ce telephone. Prevenir une fois suffit. */
     var refuse: Boolean get() = p.getBoolean("refuse", false); set(v) { p.edit().putBoolean("refuse", v).commit() }
+    /** Notifications de cette camera coupees sur ce telephone seulement. L'historique continue de se remplir. */
+    var muette: Boolean get() = p.getBoolean("muette", false); set(v) { p.edit().putBoolean("muette", v).commit() }
     fun oublier() { p.edit().clear().commit() }
 
     /** Niveau d'API d'Android donne par la camera. Null avant la version 0.26.1. */
@@ -358,6 +360,7 @@ class Liaison(private val adresse: String, private val empreinte: String?) {
         when (rep.code) {
             200 -> {}
             401 -> throw IOException("la caméra ne reconnaît plus ce téléphone")
+            403 -> throw IOException("ce téléphone est en consultation. Seul un téléphone en accès complet peut en relier un autre")
             404 -> throw IOException("mettez d'abord la caméra à jour")
             else -> throw IOException("réponse ${rep.code}")
         }

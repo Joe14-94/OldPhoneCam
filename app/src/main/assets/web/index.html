@@ -45,12 +45,13 @@
       <section class="carte" aria-labelledby="t-surveillance">
         <h2 id="t-surveillance">Surveillance</h2>
         <p id="etat"></p>
-        <div class="actions">
+        <p class="aide limite">Ce téléphone est en consultation : il ne peut ni désactiver la surveillance, ni changer les réglages, ni supprimer des vidéos.</p>
+        <div class="actions reserve">
           <button id="armer"></button>
           <button id="enregistrer" class="second">Filmer maintenant</button>
         </div>
       </section>
-      <section class="carte" aria-labelledby="t-parler">
+      <section class="carte reserve" aria-labelledby="t-parler">
         <h2 id="t-parler">Parler sur place</h2>
         <p class="aide">Le son sort du haut-parleur de la caméra, au volume maximal.</p>
         <button id="parler" class="second large" aria-pressed="false">Parler en direct</button>
@@ -122,7 +123,8 @@
     </div>
 
     <div class="onglet" id="page-reglages" hidden>
-      <section class="carte" aria-labelledby="t-cameras">
+      <p class="aide limite">Ce téléphone est en consultation. Les réglages de la caméra se changent depuis un téléphone en accès complet.</p>
+      <section class="carte reserve" aria-labelledby="t-cameras">
         <h2 id="t-cameras">Caméras utilisées</h2>
         <fieldset id="capteurs">
           <legend class="aide">Deux au maximum</legend>
@@ -131,7 +133,12 @@
           <label class="choix"><span>Avant</span><input type="checkbox" role="switch" value="avant"></label>
         </fieldset>
       </section>
-      <section class="carte" aria-labelledby="t-enregistrement">
+      <section class="carte reserve" aria-labelledby="t-nettete" id="carteNettete" hidden>
+        <h2 id="t-nettete">Mise au point</h2>
+        <p class="aide">Derrière une vitre, l'autofocus peut viser les gouttes de pluie ou les reflets. Bloquez alors la mise au point au loin. Les gouttes resteront visibles, mais floues.</p>
+        <div id="nettetes"></div>
+      </section>
+      <section class="carte reserve" aria-labelledby="t-enregistrement">
         <h2 id="t-enregistrement">Enregistrement</h2>
         <div class="choix"><label for="avant">Avant le mouvement</label>
           <select id="avant"><option value="5">5 secondes</option><option value="10">10 secondes</option><option value="30">30 secondes</option><option value="60">60 secondes</option></select></div>
@@ -149,7 +156,7 @@
         <div class="choix"><label for="coin">Date et heure dans l'image</label>
           <select id="coin"><option value="haut-gauche">En haut à gauche</option><option value="haut-droite">En haut à droite</option><option value="bas-gauche">En bas à gauche</option><option value="bas-droite">En bas à droite</option></select></div>
       </section>
-      <section class="carte" aria-labelledby="t-micro">
+      <section class="carte reserve" aria-labelledby="t-micro">
         <h2 id="t-micro">Micro</h2>
         <fieldset id="micro">
           <legend class="aide">Prévenez les personnes qui peuvent être enregistrées.</legend>
@@ -163,7 +170,7 @@
       </section>
       <section class="carte" aria-labelledby="t-appareils">
         <h2 id="t-appareils">Téléphones reconnus</h2>
-        <p class="aide">Ils ouvrent OldPhoneCam sans la phrase secrète. Révoquez un téléphone perdu ou volé.</p>
+        <p class="aide">Ils ouvrent OldPhoneCam sans la phrase secrète. Révoquez un téléphone perdu ou volé. En « Consultation », un téléphone reçoit les alertes et regarde le direct et les vidéos, sans pouvoir désactiver la surveillance, changer les réglages, ni supprimer de vidéo.</p>
         <ul id="appareils"></ul>
         <p id="avisAppareils" role="status"></p>
       </section>
@@ -182,7 +189,7 @@
           <p id="majAlertes" class="aide" role="status"></p>
           <button id="ouvrirAccueil" class="second large">Mettre à jour Alertes</button>
         </div>
-        <div id="maj">
+        <div id="maj" class="reserve">
           <label for="paquet">Fichier de la nouvelle version de la caméra (sentinelle-camera….apk)</label>
           <input type="file" id="paquet" accept=".apk">
           <button id="installer" class="second large" disabled>Mettre à jour la caméra</button>

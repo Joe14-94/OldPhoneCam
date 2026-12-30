@@ -214,3 +214,6 @@ dialog::backdrop { background: rgba(5, 10, 25, .55); }
 #journal span, #journal small { display: block; }
 #journal small { color: var(--doux); font-size: .8125rem; }
 #journal .echec span { color: var(--danger); font-weight: 600; }
+#appareils li { flex-wrap: wrap; }
+#appareils li > span { flex: 1 1 100%; }
+body:not(.consultation) .limite, .consultation .reserve { display: none !important; }

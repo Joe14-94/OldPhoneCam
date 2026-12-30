@@ -117,6 +117,15 @@ class Ecran : Activity() {
             .setPositiveButton("Désactiver") { _, _ -> armer(b, id, false) }.setNegativeButton("Annuler", null).show()
     }
 
+    /** Ne change rien sur la camera, ni sur les autres telephones. */
+    private fun taire(id: String) {
+        val r = Reglages(this, id)
+        if (r.muette) { Ecoute.taire(this, id, false); montrerTableau(); return }
+        AlertDialog.Builder(this).setTitle("Couper les notifications de « ${r.nom} » ?")
+            .setMessage("Ce téléphone n'affichera plus rien pour cette caméra : ni personne détectée, ni panne, ni coupure de courant, jusqu'à ce que vous les réactiviez. La caméra continue de filmer, et les alertes restent dans l'historique. Les autres caméras et les autres téléphones ne changent pas.")
+            .setPositiveButton("Couper") { _, _ -> Ecoute.taire(this, id, true); montrerTableau() }.setNegativeButton("Annuler", null).show()
+    }
+
     private fun armer(b: Button, id: String, actif: Boolean) {
         val jeton = Reglages(this, id).acces()?.first ?: return voir("direct", id)
         b.isEnabled = false
@@ -435,7 +444,7 @@ class Ecran : Activity() {
     }
 
     /** Une ligne du tableau de bord. */
-    private class Rang(val id: String, val etat: TextView, val batterie: TextView, val armer: Button, val desarmer: Button, val version: TextView, val bouton: Button)
+    private class Rang(val id: String, val etat: TextView, val batterie: TextView, val armer: Button, val desarmer: Button, val muette: TextView, val taire: Button, val version: TextView, val bouton: Button)
     private class Bandeau(val carte: View, val titre: TextView, val barre: android.widget.ProgressBar, val detail: TextView, val fermer: Button)
     private class Tableau(val bandeau: Bandeau, val rangs: List<Rang>, val alertes: Button, val toutes: Button, val chercher: Button, val avis: TextView, val synthese: TextView)
     private var tableau: Tableau? = null
@@ -461,7 +470,9 @@ class Ecran : Activity() {
             val armer = page.principal("Activer la surveillance") { armer(it, id, true) }
             page.paire("Direct", { voir("direct", id) }, "Vidéos", { voir("videos", id) })
             val desarmer = page.second("Désactiver la surveillance") { desarmer(it, id) }
-            Rang(id, etat, batterie, armer, desarmer, page.texte("Lecture de la version…"), page.second("Mettre à jour cette caméra") { mettreAJour(listOf(id)) })
+            val muette = page.texte("")
+            val taire = page.second("Couper les notifications") { taire(id) }
+            Rang(id, etat, batterie, armer, desarmer, muette, taire, page.texte("Lecture de la version…"), page.second("Mettre à jour cette caméra") { mettreAJour(listOf(id)) })
         }
         autorisations()
         page.carte("Versions")
@@ -483,7 +494,7 @@ class Ecran : Activity() {
 
     private fun enRetard(): List<String> {
         val p = Publication.derniere(this) ?: return emptyList()
-        return tableau?.rangs.orEmpty().map { it.id }.filter { id -> versions[id]?.let { Versions.plusRecente(p.nom, it.nom) } == true }
+        return tableau?.rangs.orEmpty().map { it.id }.filter { !Ecoute.etatDe(this, it).consultation }.filter { id -> versions[id]?.let { Versions.plusRecente(p.nom, it.nom) } == true }
     }
 
     /** Alertes proposee par une camera a jour, plus recente que celle-ci. */
@@ -524,10 +535,15 @@ class Ecran : Activity() {
                 v == null -> if (r.id in lectures) "Lecture de la version…" else "Version inconnue : la caméra n'a pas répondu"
                 r.id in retard -> "Version ${v.nom}, la ${p?.nom} est disponible"
                 else -> "Version ${v.nom}"
-            }
+            } + if (e.consultation) ". Ce téléphone est en consultation : il ne peut pas désactiver ni régler cette caméra." else ""
             if (r.version.text.toString() != ligne) r.version.text = ligne
-            r.armer.visibility = if (e.arme == false && e.joignable == true) View.VISIBLE else View.GONE
-            r.desarmer.visibility = if (e.arme == true && e.joignable == true) View.VISIBLE else View.GONE
+            r.armer.visibility = if (!e.consultation && e.arme == false && e.joignable == true) View.VISIBLE else View.GONE
+            r.desarmer.visibility = if (!e.consultation && e.arme == true && e.joignable == true) View.VISIBLE else View.GONE
+            val note = if (e.muette) "Notifications coupées sur ce téléphone. Les alertes restent dans l'historique." else ""
+            if (r.muette.text.toString() != note) r.muette.text = note
+            val geste = if (e.muette) "Réactiver les notifications" else "Couper les notifications"
+            if (r.taire.text.toString() != geste) r.taire.text = geste
+            r.taire.visibility = if (e.refuse) View.GONE else View.VISIBLE
             montrer(r.bouton, r.id in retard)
         }
         val nouvelle = listOfNotNull(Publication.connue(this)?.nom, chezUneCamera()?.value?.nom).reduceOrNull { a, b -> if (Versions.plusRecente(b, a)) b else a }

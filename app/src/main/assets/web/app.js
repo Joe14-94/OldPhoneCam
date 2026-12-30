@@ -12,6 +12,8 @@ if (!Element.prototype.replaceChildren) Element.prototype.replaceChildren = func
 const $ = id => document.getElementById(id);
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const depuisHex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
+/** Ce téléphone regarde sans rien changer. La caméra refuse de toute façon ses commandes : ici, on ne fait que masquer les boutons. */
+let consultation = false;
 let cle = null, ouvert = false, urlClip = null, listeConnue = '', idLu = '', clips = [], montres = 100;
 
 // Téléphone reconnu : ni la phrase ni la preuve de connexion ne sont gardées, seulement la clé qui ouvre le coffre.
@@ -132,10 +134,11 @@ async function montrerAppareils() {
   const liste = await r.json(), jour = t => new Date(t).toLocaleDateString('fr-FR');
   $('appareils').replaceChildren(...liste.map(a => {
     const li = document.createElement('li'), t = document.createElement('span');
-    const nom = a.application ? 'Application Alertes' : 'Navigateur';
-    t.textContent = a.deconnecte ? 'Application Alertes déconnectée : reçoit encore les alertes' : `${nom} ${a.id.slice(0, 4)}, ajouté le ${jour(a.cree)}, vu le ${jour(a.vu)}` + (a.parrain ? `, invité par ${a.parrain.slice(0, 4)}` : '') + (a.actuel ? ' (ce téléphone)' : '');
+    const nom = (a.modele ? a.modele + ', ' : '') + (a.application ? 'application Alertes' : 'navigateur');
+    t.textContent = a.deconnecte ? 'Application Alertes déconnectée : reçoit encore les alertes' : `${nom} ${a.id.slice(0, 4)}, ajouté le ${jour(a.cree)}, vu le ${jour(a.vu)}` + (a.parrain ? `, invité par ${a.parrain.slice(0, 4)}` : '') + (a.actuel ? ' (ce téléphone)' : '') + (a.consultation && (a.actuel || consultation) ? ', en consultation' : '');
     li.append(t);
-    if (!a.actuel) {
+    if (!a.actuel && !consultation) {
+      if (!a.deconnecte && 'consultation' in a) li.append(choisirDroits(a, nom, liste));
       const b = document.createElement('button');
       b.className = 'lien'; b.textContent = 'Révoquer'; b.setAttribute('aria-label', `Révoquer : ${t.textContent}`);
       b.addEventListener('click', async () => {
@@ -151,6 +154,20 @@ async function montrerAppareils() {
     return li;
   }));
   if (!liste.length) { const li = document.createElement('li'); li.textContent = 'Aucun.'; $('appareils').append(li); }
+}
+
+/** Droits d'un autre téléphone. */
+function choisirDroits(a, nom, liste) {
+  const s = document.createElement('select');
+  s.setAttribute('aria-label', `Droits de ${nom} ${a.id.slice(0, 4)}`);
+  s.append(new Option('Accès complet', 'complet'), new Option('Consultation', 'consultation'));
+  s.value = a.consultation ? 'consultation' : 'complet';
+  s.addEventListener('change', async () => {
+    const q = await appel('/api/droits', `${a.id},${s.value}`), invites = liste.filter(x => x.parrain === a.id && !x.consultation).length;
+    $('avisAppareils').textContent = !q.ok ? 'Droits non modifiés.' : s.value === 'complet' ? 'Accès complet accordé.' : 'Ce téléphone est maintenant en consultation.' + (invites ? ' Ceux qu\'il a invités gardent leur accès complet : changez-les aussi si besoin.' : '');
+    await montrerAppareils();
+  });
+  return s;
 }
 
 const ACCES = { phrase: 'Phrase secrète correcte', qr: 'Téléphone relié par QR code', reconnu: 'Ouverture par un téléphone reconnu', active: 'Surveillance activée', desactive: 'Surveillance désactivée',
@@ -241,14 +258,14 @@ function creerVue(face) {
   const v = document.createElement('video'), son = document.createElement('button'), info = document.createElement('p');
   f.dataset.face = face;
   d.className = 'cadre'; i.alt = `Image en direct, caméra ${NOMS[face].toLowerCase()}`;
-  b.className = 'lien'; b.textContent = 'Tourner';
+  b.className = 'lien reserve'; b.textContent = 'Tourner';
   b.setAttribute('aria-label', `Tourner l'image, caméra ${NOMS[face].toLowerCase()}`);
   b.addEventListener('click', () => commander('/api/tourner/' + face));
-  z.className = 'lien'; z.textContent = 'Zones';
+  z.className = 'lien reserve'; z.textContent = 'Zones';
   z.setAttribute('aria-label', `Choisir les zones de détection, caméra ${NOMS[face].toLowerCase()}`);
   z.addEventListener('click', () => modifierZones(f, face));
   const q = document.createElement('button');
-  q.className = 'lien'; q.textContent = 'Masquer';
+  q.className = 'lien reserve'; q.textContent = 'Masquer';
   q.setAttribute('aria-label', `Masquer les maisons voisines, caméra ${NOMS[face].toLowerCase()}`);
   q.addEventListener('click', () => modifierZones(f, face, true));
   plan.className = 'plan'; barre.className = 'actions';
@@ -258,7 +275,7 @@ function creerVue(face) {
   son.addEventListener('click', () => ecouterDirect(f, son.getAttribute('aria-pressed') !== 'true'));
   info.className = 'liaison'; info.setAttribute('role', 'status'); info.hidden = true;
   const cadrer = document.createElement('button'), verre = document.createElement('div');
-  cadrer.className = 'lien'; cadrer.textContent = 'Cadrer';
+  cadrer.className = 'lien reserve'; cadrer.textContent = 'Cadrer';
   cadrer.setAttribute('aria-label', `Choisir la partie filmée, caméra ${NOMS[face].toLowerCase()}`);
   cadrer.addEventListener('click', () => modifierCadrage(f, face));
   verre.className = 'verre'; d.tabIndex = 0; d.setAttribute('role', 'group');
@@ -455,6 +472,7 @@ async function commander(chemin) { const r = await appel(chemin, ''); if (r.ok) 
 
 function montrerEtat(s) {
   $('version').textContent = s.version;
+  if (consultation !== !!s.consultation) { consultation = !!s.consultation; document.body.classList.toggle('consultation', consultation); if (consultation) choisirPlusieurs(false); if (!$('page-reglages').hidden) montrerAppareils(); }
   for (const c of document.querySelectorAll('#capteurs input')) {
     const absent = !s.disponibles.includes(c.value);
     c.checked = s.choisis.includes(c.value);
@@ -478,6 +496,7 @@ function montrerEtat(s) {
   if (document.activeElement !== $('coin')) $('coin').value = s.coin;
   if (document.activeElement !== $('vision')) $('vision').value = s.vision;
   $('aideVision').textContent = AIDES_VISION[s.vision] || '';
+  montrerNettete(s);
   if (document.activeElement !== $('garder')) $('garder').value = s.tri;
   montrerPlace(s.stockage);
   $('aideGarder').textContent = s.tri === 'utiles'
@@ -650,6 +669,7 @@ const selection = () => $('page-videos').classList.contains('selection');
 const estArchive = id => !!clips.find(c => c.id === id)?.archive;
 
 function choisirPlusieurs(actif) {
+  if (consultation) actif = false;
   $('page-videos').classList.toggle('selection', actif);
   $('selection').setAttribute('aria-pressed', actif);
   $('selection').textContent = actif ? 'Terminer' : 'Sélectionner';
@@ -659,7 +679,7 @@ function choisirPlusieurs(actif) {
 
 function majSelection() {
   const ids = choisis(), n = ids.length, total = document.querySelectorAll('#clips input').length;
-  $('selection').hidden = !total;
+  $('selection').hidden = !total || consultation;
   $('gestion').hidden = !selection();
   const tousArchives = n > 0 && ids.every(estArchive);
   $('archiver').disabled = $('supprimer').disabled = !n;
@@ -711,7 +731,7 @@ function montrerClips() {
       o.addEventListener('click', () => action(o)); return o;
     };
     const a = outil('archive', c.archive ? 'Désarchiver' : 'Archiver', () => archiver([c.id], c.archive));
-    a.setAttribute('aria-pressed', c.archive);
+    a.setAttribute('aria-pressed', c.archive); a.classList.add('reserve');
     li.append(k, v, b, a, outil('telecharger', 'Télécharger', o => telecharger(c.id, o)));
     lignes.push(li);
   });
@@ -1446,7 +1466,11 @@ async function lire(id, bouton) {
   finally { bouton.disabled = false; }
 }
 
-$('armer').addEventListener('click', e => commander(e.target.dataset.action));
+$('armer').addEventListener('click', async e => {
+  const action = e.target.dataset.action;
+  if (action === '/api/desarmer' && !await demander('Désactiver la surveillance ?', 'Cette caméra ne filmera plus et n\'enverra plus d\'alerte de mouvement ou de bruit, pour tous les téléphones, jusqu\'à ce qu\'elle soit réactivée.', 'Désactiver', 'danger')) return;
+  commander(action);
+});
 for (const n of ['avant', 'apres']) $(n).addEventListener('change', async () => {
   const r = await appel('/api/durees', $('avant').value + ',' + $('apres').value);
   if (r.ok) montrerEtat(await r.json()); else $('message').textContent = 'Durée non enregistrée.';
@@ -1459,6 +1483,32 @@ $('garder').addEventListener('change', async () => {
   const r = await appel('/api/tri', $('garder').value);
   if (r.ok) montrerEtat(await r.json()); else $('message').textContent = 'Choix des mouvements non enregistré.';
 });
+/** Une ligne par caméra utilisée. Une caméra coupée n'a pas encore dit ce que son objectif permet. */
+const AIDES_NETTETE = { fixe: 'Objectif fixe : il n’y a rien à régler.', impossible: 'Ce téléphone ne permet pas de bloquer la mise au point.', ignoree: 'Le téléphone n’a pas appliqué cette distance : la mise au point peut encore bouger.' };
+function montrerNettete(s) {
+  const vues = s.cameras.filter(c => c.nettete);
+  $('carteNettete').hidden = !vues.length;
+  for (const l of [...$('nettetes').children]) if (!vues.some(c => c.face === l.dataset.face)) l.remove();
+  for (const c of vues) {
+    let l = [...$('nettetes').children].find(x => x.dataset.face === c.face);
+    if (!l) {
+      l = document.createElement('div'); l.dataset.face = c.face;
+      const d = document.createElement('div'), t = document.createElement('label'), m = document.createElement('select'), a = document.createElement('p');
+      d.className = 'choix'; a.className = 'aide'; m.id = 'nettete-' + c.face; a.id = 'aideNettete-' + c.face; t.htmlFor = m.id; t.textContent = NOMS[c.face];
+      m.setAttribute('aria-describedby', a.id);
+      m.append(new Option('Automatique', 'auto'), new Option('Bloquée au loin', 'loin'), new Option('Bloquée à 10 m environ', '10m'), new Option('Bloquée à 5 m environ', '5m'), new Option('Bloquée à 2 m environ', '2m'));
+      m.addEventListener('change', async () => {
+        const r = await appel('/api/nettete/' + c.face, m.value);
+        if (r.ok) montrerEtat(await r.json()); else $('message').textContent = 'Mise au point non enregistrée.';
+      });
+      d.append(t, m); l.append(d, a); $('nettetes').append(l);
+    }
+    const m = l.querySelector('select'), a = l.querySelector('p');
+    m.disabled = c.objectif === 'fixe' || c.objectif === 'impossible';
+    if (document.activeElement !== m) m.value = m.disabled ? 'auto' : c.nettete;
+    a.textContent = AIDES_NETTETE[c.objectif] || ''; a.hidden = !a.textContent;
+  }
+}
 /** Places possibles sur ce téléphone, et celle en cours même si elle n'est plus proposée. */
 let places = '';
 function montrerPlace(k) {

@@ -665,6 +665,8 @@ class ServeurTest {
         override fun masquer(face: Face, v: Voile) { voiles[face] = v }
         val cadres = java.util.concurrent.ConcurrentHashMap<Face, Cadrage>()
         override fun cadrer(face: Face, c: Cadrage) { cadres[face] = c }
+        val nettetes = java.util.concurrent.ConcurrentHashMap<Face, Nettete>()
+        override fun focaliser(face: Face, n: Nettete) { nettetes[face] = n }
         override fun delimiter(face: Face, zones: Zones) { this.zones[face] = zones }
         override fun etatJson() = """{"version":"demo","arme":$arme,"disponibles":["arriere","zoom","avant"],"choisis":[${faces.joinToString(",") { "\"${it.code}\"" }}],"detectionSon":"${ecoute.detection.code}","sonVideo":${ecoute.son},"etatMicro":"actif","fond":-50,"pointe":-44,"seuil":-32,"dernierBruit":0,"avant":${durees.avant},"apres":${durees.apres},"coin":"${coin.code}","tri":"${tri.code}","vision":"${vision.code}","secteur":true,"cameras":[${faces.joinToString(",") { """{"face":"${it.code}","etat":"simulation","rotation":$angle,"zones":"${(zones[it] ?: Zones.TOUT).texte}","voile":"${(voiles[it] ?: Voile.AUCUN).texte}"}""" }}],"batterie":55,"temperature":29,"libre_go":48}"""
         override fun choisir(faces: List<Face>) { this.faces = faces }
@@ -765,7 +767,7 @@ class ServeurTest {
         val acces = Coffre.deriver(PHRASE, c.sel, c.iterations).copyOfRange(32, 64).hex()
         val cookie = post(p, "/api/connexion", acces).lines().first { it.startsWith("Set-Cookie") }.substringAfter(": ").substringBefore(';')
         fun demande(chemin: String, corps: String) = post(p, chemin, corps, "X-Sentinelle: 1\r\nCookie: $cookie")
-        for (u in listOf("/api/archiver", "/api/desarchiver", "/api/coin", "/api/tri", "/api/vision")) {
+        for (u in listOf("/api/archiver", "/api/desarchiver", "/api/coin", "/api/tri", "/api/vision", "/api/nettete/arriere")) {
             assertTrue(post(p, u, ID).startsWith("HTTP/1.1 401")); assertTrue(demande(u, "../x").startsWith("HTTP/1.1 400"))
         }
         assertTrue("\"archive\":false" in get(p, "/api/clips", cookie))
@@ -775,6 +777,7 @@ class ServeurTest {
         assertTrue("\"archives\":1" in get(p, "/api/etat", cookie))
         assertTrue("\"faits\":1" in demande("/api/desarchiver", ID))
         assertTrue("\"supprimes\":1" in demande("/api/supprimer", ID))
+        demande("/api/nettete/zoom", "loin"); assertEquals(mapOf(Face.ZOOM to Nettete.LOIN), a.nettetes)
         demande("/api/vision", "faible"); assertEquals(Vision.FAIBLE, a.vision)
         demande("/api/tri", "utiles"); assertEquals(Tri.UTILES, a.tri)
         for (t in listOf("", "0", "-5", "3", "abc")) assertTrue(t, demande("/api/place", t).startsWith("HTTP/1.1 400"))
@@ -841,6 +844,44 @@ class ServeurTest {
         assertTrue(post(p, "/api/revoquer", id(complice), avec(maitre)).startsWith("HTTP/1.1 200"))
         assertFalse(id(complice) in get(p, "/api/appareils", maitre))
         assertTrue(get(p, "/api/traces/$ID").startsWith("HTTP/1.1 401")); assertTrue(get(p, "/api/traces/$ID", maitre).startsWith("HTTP/1.1 404"))
+    }
+
+    @Test fun `un telephone en consultation regarde sans rien changer`() = avecServeur { p, c, a ->
+        val acces = Coffre.deriver(PHRASE, c.sel, c.iterations).copyOfRange(32, 64).hex()
+        fun cookie(r: String) = r.lines().first { it.startsWith("Set-Cookie") }.substringAfter(": ").substringBefore(';')
+        fun id(k: String) = Coffre.sha256(k.substringAfter('=').toByteArray()).hex().take(16)
+        fun demande(k: String, u: String, corps: String = "", plus: String = "") = post(p, u, corps, "X-Sentinelle: 1\r\nCookie: $k$plus")
+        fun code(r: String) = r.substringAfter(' ').take(3)
+        fun entrer() = cookie(post(p, "/api/connexion", acces, "X-Sentinelle: 1\r\nX-Souvenir: application"))
+        val maitre = entrer(); val invite = entrer()
+        val alertes = demande(invite, "/api/jumeler").substringAfter("jeton\":\"").substringBefore('"')
+        fun ecoute() = brut(p, "GET /api/alertes/x/0 HTTP/1.1\r\nX-Alertes: $alertes\r\n\r\n")
+        assertTrue("\"consultation\":false" in ecoute())
+        // Invitation deposee avant la limitation : elle donnerait un acces complet.
+        val attente = Invitation("192.168.1.2:8443", ByteArray(32)).also { assertEquals("200", code(demande(invite, "/api/invitation", "${it.id},${it.sceller(ByteArray(32))}"))) }
+        for (x in listOf("", id(invite), "${id(invite)},autre", "0123456789abcdef,consultation", "${id(maitre)},consultation")) assertEquals(x, "400", code(demande(maitre, "/api/droits", x)))
+        assertEquals("200", code(demande(maitre, "/api/droits", "${id(invite)},consultation")))
+        assertEquals("404", code(post(p, "/api/invite", attente.id)))
+
+        a.arme = true
+        // Toutes les commandes du serveur, sauf celles qui sont permises.
+        val permises = setOf("/api/reprise", "/api/tor", "/api/deconnexion")
+        val source = java.io.File("src/main/java/local/sentinelle/camera/coeur/Serveur.kt").readText().substringAfter("if (r.methode == \"POST\") {\n            // Liste").substringBefore("return json(etat(r))")
+        val commandes = Regex("\"(/api/[a-z/]+)\"(?=[^\\n]*->)").findAll(source).map { it.groupValues[1] }.toSet()
+        assertTrue("$commandes", commandes.size > 25 && "/api/desarmer" in commandes && "/api/maj" in commandes)
+        for (u in commandes - permises) assertEquals(u, "403", code(demande(invite, u, "x")))
+        assertTrue(a.arme); assertTrue(ID in get(p, "/api/clips", invite))
+        assertEquals("403", code(demande(invite, "/api/droits", "${id(invite)},complet"))); assertEquals("403", code(demande(invite, "/api/revoquer", id(maitre))))
+        assertEquals("200", code(demande(invite, "/api/reprise")))
+        for (u in listOf("/api/etat", "/api/appareils", "/api/clip/$ID", "/api/cle")) assertEquals(u, "200", code(get(p, u, invite)))
+        assertTrue("\"consultation\":true" in get(p, "/api/etat", invite)); assertTrue("\"consultation\":false" in get(p, "/api/etat", maitre)); assertTrue("\"consultation\":true" in ecoute())
+        // Un gros envoi est refuse avant d'etre recu.
+        assertFalse(demande(invite, "/api/maj", "x".repeat(5000)).startsWith("HTTP/1.1 200"))
+
+        assertEquals("200", code(demande(maitre, "/api/droits", "${id(invite)},complet"))); assertEquals("200", code(demande(invite, "/api/desarmer"))); assertFalse(a.arme)
+        demande(maitre, "/api/droits", "${id(invite)},consultation")
+        // Il peut toujours se retirer lui-meme.
+        assertEquals("200", code(demande(invite, "/api/revoquer", id(invite)))); assertEquals("401", code(get(p, "/api/etat", invite)))
     }
 
     @Test fun `un appareil ne peut pas occuper tout le serveur, et la place se libere`() = avecServeur { p, _, _ ->

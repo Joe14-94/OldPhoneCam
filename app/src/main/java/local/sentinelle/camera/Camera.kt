@@ -77,6 +77,7 @@ import local.sentinelle.camera.coeur.Pisteur
 import local.sentinelle.camera.coeur.Tournee
 import local.sentinelle.camera.coeur.Tri
 import local.sentinelle.camera.coeur.Vision
+import local.sentinelle.camera.coeur.Nettete
 import local.sentinelle.camera.coeur.Voile
 import local.sentinelle.camera.coeur.Zones
 import local.sentinelle.camera.coeur.hex
@@ -251,6 +252,43 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     @Volatile var tri = Tri.DEFAUT
     @Volatile var vision = Vision.DEFAUT
         set(v) { field = v; suivi.vision = v; h.post { detecteur.regler(v) } }
+    /** Mise au point choisie. S'applique sans rouvrir la camera. */
+    @Volatile var nettete = Nettete.DEFAUT
+        set(v) { if (v != field) { field = v; h.post(refocaliser) } }
+    /** Ce que l'objectif permet, ou null tant que la camera n'a pas ete ouverte. */
+    @Volatile var objectif: Nettete.Etat? = null; private set
+    private var objectifMin = 0f
+    private var ecarts = 0
+    private var demande: CaptureRequest.Builder? = null
+    private val refocaliser = Runnable {
+        val s = session; val d = demande
+        if (s != null && d != null) try { focaliser(d); s.setRepeatingRequest(d.build(), mesures, h) } catch (e: Exception) { panne(e.javaClass.simpleName) }
+    }
+
+    private fun focaliser(d: CaptureRequest.Builder) {
+        ecarts = 0
+        if (objectif == Nettete.Etat.IGNOREE) objectif = Nettete.Etat.REGLABLE
+        val distance = nettete.dioptries
+        if (distance != null && objectif == Nettete.Etat.REGLABLE) {
+            d.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            d.set(CaptureRequest.LENS_FOCUS_DISTANCE, minOf(distance, objectifMin))
+        } else autofocus?.let { d.set(CaptureRequest.CONTROL_AF_MODE, it) }
+    }
+    /** Mode d'origine de ce telephone, a remettre quand la distance n'est plus imposee. */
+    private var autofocus: Int? = null
+
+    private fun verifierNettete(q: CaptureRequest, r: TotalCaptureResult) {
+        if (objectif != Nettete.Etat.REGLABLE || q.get(CaptureRequest.CONTROL_AF_MODE) != CaptureRequest.CONTROL_AF_MODE_OFF) return
+        val voulue = q.get(CaptureRequest.LENS_FOCUS_DISTANCE) ?: return
+        val obtenue = r.get(CaptureResult.LENS_FOCUS_DISTANCE)
+        if (obtenue != null && Nettete.tenue(voulue, obtenue)) {
+            if (ecarts >= 0) Log.i(TAG, "Camera ${face.code} : mise au point bloquee, $obtenue dioptrie")
+            ecarts = -1
+        } else if (ecarts >= 0 && ++ecarts > 60) {
+            Log.w(TAG, "Camera ${face.code} : mise au point $voulue demandee, $obtenue obtenue")
+            objectif = Nettete.Etat.IGNOREE
+        }
+    }
     private val verrouImage = Any()
     private var nv21: ByteArray? = null
     @Volatile var etat = "arretee"; private set
@@ -429,6 +467,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
                     confirme = false; capteurRefuse = true; relancer.run(); return
                 }
             }
+            verifierNettete(q, r)
             if (r.frameNumber % 15 != 0L) return
             val iso = r.get(CaptureResult.SENSOR_SENSITIVITY); val pose = r.get(CaptureResult.SENSOR_EXPOSURE_TIME)
             val gain = (r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100f
@@ -448,12 +487,18 @@ class Camera(private val contexte: Context, private val face: Face, private val 
                         if (appareil !== c) return
                         try {
                             session = s
-                            val r = c.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                            objectifMin = infos.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+                            objectif = Nettete.etat(objectifMin, infos.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CameraCharacteristics.CONTROL_AF_MODE_OFF) == true &&
+                                infos.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) == true)
+                            val d = c.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                                 cibles.forEach(::addTarget)
                                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, plage)
                                 region?.let { set(CaptureRequest.SCALER_CROP_REGION, it) }
-                            }.build()
-                            s.setRepeatingRequest(r, mesures, h)
+                                autofocus = get(CaptureRequest.CONTROL_AF_MODE)
+                                focaliser(this)
+                            }
+                            demande = d
+                            s.setRepeatingRequest(d.build(), mesures, h)
                             etat = if (cadrage != enPlace) "camera active, cadrage impossible" else if (incrustation != null) "camera active" else "camera active, sans date dans l'image"
                             Log.i(TAG, "Camera ${face.code} active, $plage images/s, cadrage ${enPlace.texte}${if (enPlace.entier) "" else if (region != null) " par le capteur" else " par l'application"}")
                         } catch (e: Exception) { panne(e.javaClass.simpleName) }

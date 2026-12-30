@@ -66,4 +66,13 @@ class ParcTest {
         val t = Parc.avantMiseAJour(listOf("A" to null, "B" to 34)); assertTrue(t, "« A »" in t && "« B »" !in t && "Android 11" !in t)
         assertEquals(listOf(true, false, null, null), listOf(30, 31, null, 0).map(Parc::confirme))
     }
+
+    @Test fun `des notifications coupees restent annoncees`() {
+        fun e(nom: String, joignable: Boolean?, muette: Boolean, refuse: Boolean = false) = Parc.Etat(nom, joignable, true, false, refuse, muette = muette)
+        assertEquals("Liaison active · notifications coupées", Parc.resume(listOf(e("A", true, true)), true))
+        assertEquals("Caméra injoignable, nouvel essai… · notifications coupées", Parc.resume(listOf(e("A", false, true)), true))
+        assertEquals("Ce téléphone n'est plus relié à la caméra", Parc.resume(listOf(e("A", null, true, true)), true))
+        assertEquals("B : notifications coupées", Parc.resume(listOf(e("A", true, false), e("B", true, true)), true))
+        assertEquals("2 caméras reliées", Parc.resume(listOf(e("A", true, false), e("B", true, false)), true))
+    }
 }

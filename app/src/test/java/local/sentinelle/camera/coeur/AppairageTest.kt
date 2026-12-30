@@ -95,6 +95,18 @@ class AppairageTest {
         assertTrue("phrase-refusee" in j.json()); assertFalse('<' in j.json())
     }
 
+    @Test fun `les droits d'un telephone survivent a une visite et a un redemarrage`() {
+        var t = 1_000L; var garde = emptyList<String>()
+        fun lancer() = Sessions(garde.mapNotNull(Souvenir::lire), { l -> garde = l.map { it.texte } }) { t }
+        val s = lancer(); val k = s.ouvrir(true, true) { true }!!; val id = s.identifiant(k)!!
+        assertFalse(s.consultation(id)); assertFalse(s.consultation(null)); assertFalse(s.limiter("inconnu", true))
+        assertTrue(s.limiter(id, true)); assertTrue(s.consultation(id))
+        t += 7_200_000; assertTrue(s.valide(k)); assertTrue(s.consultation(id))
+        val r = lancer(); assertTrue(r.valide(k)); assertTrue(r.consultation(id))
+        r.limiter(id, false); assertFalse(lancer().consultation(id))
+        val e = "ab".repeat(32); assertNull(Souvenir.lire("$e:1:5:6::autre")); assertEquals("0123", Souvenir.lire("$e:1:5:6:0123:consultation")!!.parrain)
+    }
+
     @Test fun `le journal garde la reference et chaque activation`() {
         val f = java.io.File.createTempFile("journal", null); var t = 1L
         f.writeText("reconnu\t10.0.0.9\tabcd\t1\t1\t1")

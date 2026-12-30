@@ -47,6 +47,7 @@ import local.sentinelle.camera.coeur.Serveur
 import local.sentinelle.camera.coeur.Sessions
 import local.sentinelle.camera.coeur.Tri
 import local.sentinelle.camera.coeur.Vision
+import local.sentinelle.camera.coeur.Nettete
 import local.sentinelle.camera.coeur.Cadrage
 import local.sentinelle.camera.coeur.Voile
 import local.sentinelle.camera.coeur.Zones
@@ -130,7 +131,7 @@ class Veille : Service(), Appareil {
         wifi = getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "sentinelle:wifi").apply { acquire() }
         cameras = Face.entries.associateWith { face ->
-            Camera(this, face, { angle(face) }, micro, alertes, reconnaissance, chaleur) { id -> clips.Enregistrement(id, coffre) }.also { it.zones = reglages.zones(face); it.voile = reglages.voile(face); it.cadrage = reglages.cadrage(face); it.durees = reglages.durees; it.coin = reglages.coin; it.tri = reglages.tri; it.vision = reglages.vision }
+            Camera(this, face, { angle(face) }, micro, alertes, reconnaissance, chaleur) { id -> clips.Enregistrement(id, coffre) }.also { it.zones = reglages.zones(face); it.voile = reglages.voile(face); it.cadrage = reglages.cadrage(face); it.nettete = reglages.nettete(face); it.durees = reglages.durees; it.coin = reglages.coin; it.tri = reglages.tri; it.vision = reglages.vision }
         }
         Log.i(TAG, "Capteurs disponibles : ${disponibles.joinToString { it.code }}")
         appliquer()
@@ -320,6 +321,7 @@ class Veille : Service(), Appareil {
     override fun trier(tri: Tri) { reglages.tri = tri; cameras.values.forEach { it.tri = tri } }
     override fun masquer(face: Face, v: Voile) { reglages.masquer(face, v); cameras[face]?.voile = v }
     override fun cadrer(face: Face, c: Cadrage) { reglages.cadrer(face, c); cameras[face]?.cadrage = c }
+    override fun focaliser(face: Face, n: Nettete) { reglages.focaliser(face, n); cameras[face]?.nettete = n }
     override fun delimiter(face: Face, zones: Zones) { reglages.delimiter(face, zones); cameras[face]?.zones = zones }
     /** Copie hors de l'application : Android ne lit la version que dans un vrai fichier. */
     private val embarquee by lazy {
@@ -347,7 +349,7 @@ class Veille : Service(), Appareil {
         val niveau = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val temp = (b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10
         val vues = reglages.faces.joinToString(",") {
-            """{"face":"${it.code}","etat":"${etatDe(it)}","rotation":${angle(it)},"zones":"${reglages.zones(it).texte}","voile":"${reglages.voile(it).texte}","cadrage":"${cameras[it]?.enPlace?.texte ?: "0,0,1000"}","voulu":"${reglages.cadrage(it).texte}","visible":[${cameras[it]?.visible ?: "1,1"}]}"""
+            """{"face":"${it.code}","etat":"${etatDe(it)}","rotation":${angle(it)},"zones":"${reglages.zones(it).texte}","voile":"${reglages.voile(it).texte}","cadrage":"${cameras[it]?.enPlace?.texte ?: "0,0,1000"}","voulu":"${reglages.cadrage(it).texte}","nettete":"${reglages.nettete(it).code}","objectif":"${cameras[it]?.objectif?.code ?: ""}","visible":[${cameras[it]?.visible ?: "1,1"}]}"""
         }
         return """{"version":"${Installation.nom(this)}","arme":${reglages.arme},"disponibles":[${disponibles.joinToString(",") { "\"${it.code}\"" }}],"choisis":[${reglages.faces.joinToString(",") { "\"${it.code}\"" }}],"detectionSon":"${reglages.ecoute.detection.code}","sonVideo":${reglages.ecoute.son},"etatMicro":"${micro.etat}","fond":${micro.fond.toInt()},"pointe":${micro.pointe.toInt()},"seuil":${DetecteurSon.seuil(micro.fond, reglages.ecoute.detection.marge ?: 0f).toInt()},"dernierBruit":${micro.dernierBruit},"avant":${reglages.durees.avant},"apres":${reglages.durees.apres},"coin":"${reglages.coin.code}","tri":"${reglages.tri.code}","vision":"${reglages.vision.code}","secteur":${secteur(b)},"reconnaissance":${!reconnaissance.enPanne},"cameras":[$vues],"batterie":$niveau,"temperature":$temp,"chaleur":${chaleur.palier},"libre_go":${filesDir.usableSpace / 1_000_000_000}}"""
     }

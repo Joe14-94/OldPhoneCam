@@ -82,6 +82,8 @@ class Ecoute : Service() {
         /** Batterie et cable ; null pour une camera d'avant la version 0.24.1. */
         @Volatile var batterie: Int? = null
         @Volatile var secteur: Boolean? = null
+        /** Droits de ce telephone. Faux pour une camera d'avant la version 0.28.0. */
+        @Volatile var consultation = false
         private val fil = thread(name = "ecoute-$id", start = false) { boucle() }
 
         fun demarrer() = fil.start()
@@ -131,12 +133,12 @@ class Ecoute : Service() {
                     if (detruit) return
                     if (rep.code == 401) {
                         joignable = null
-                        if (!r.refuse) { r.refuse = true; alerter(4, "alertes", "Ce téléphone n'est plus relié à la caméra", "Il ne reçoit plus d'alertes. Ouvrez OldPhoneCam Alertes pour le relier de nouveau.") }
+                        if (!r.refuse) { r.refuse = true; alerter(REFUSE, "alertes", "Ce téléphone n'est plus relié à la caméra", "Il ne reçoit plus d'alertes. Ouvrez OldPhoneCam Alertes pour le relier de nouveau.") }
                         terminer(); return
                     }
                     if (rep.code != 200) throw java.io.IOException("réponse ${rep.code}")
                     val j = JSONObject(rep.texte)
-                    if (r.refuse) { r.refuse = false; notes.cancel(id, 4); Reveil.programmer(this@Ecoute) }
+                    if (r.refuse) { r.refuse = false; notes.cancel(id, REFUSE); Reveil.programmer(this@Ecoute) }
                     if (vigie.contact(SystemClock.elapsedRealtime()) == Vigie.Avis.RETOUR) {
                         notes.cancel(id, 2)
                         alerter(3, "infos", "La caméra répond de nouveau", heure(System.currentTimeMillis()))
@@ -148,6 +150,7 @@ class Ecoute : Service() {
                     batterie = if (j.has("batterie")) j.getInt("batterie") else null
                     j.optInt("android").let { if (it > 0 && it != r.android) r.android = it }
                     secteur = if (j.has("secteur")) j.getBoolean("secteur") else null
+                    consultation = j.optBoolean("consultation")
                     montrerEtat()
                     if (r.torAInscrire && SystemClock.elapsedRealtime() >= prochainTor) {
                         prochainTor = SystemClock.elapsedRealtime() + 600_000
@@ -320,6 +323,8 @@ class Ecoute : Service() {
         }
 
         private fun alerter(note: Int, canal: String, titre: String, texte: String, ouverture: String = "direct") {
+            // Un telephone qui n'est plus relie est toujours prevenu : il ne recevrait plus rien, meme apres avoir reactive les notifications.
+            if (note != REFUSE && Reglages(this@Ecoute, id).muette) return
             if (!detruit) notes.notify(id, note, base(canal, titre, ouverture).setContentText(texte).setAutoCancel(true).build())
         }
     }
@@ -356,7 +361,14 @@ class Ecoute : Service() {
         private val suivis = java.util.concurrent.ConcurrentHashMap<String, Suivi>()
         fun etatDe(c: Context, id: String): Parc.Etat {
             val r = Reglages(c, id); val s = suivis[id]
-            return Parc.Etat(r.nom, s?.joignable, s?.arme, Route.de(c, id).parTor, r.refuse, s?.batterie, s?.secteur)
+            return Parc.Etat(r.nom, s?.joignable, s?.arme, Route.de(c, id).parTor, r.refuse, s?.batterie, s?.secteur, r.muette, s?.consultation == true)
+        }
+        private const val REFUSE = 4
+        /** Coupe ou retablit les notifications d'une camera sur ce telephone. Celles deja affichees s'effacent. */
+        fun taire(c: Context, id: String, muette: Boolean) {
+            Reglages(c, id).muette = muette
+            if (muette) c.getSystemService(NotificationManager::class.java).let { n -> n.activeNotifications.filter { it.tag == id && it.id != REFUSE }.forEach { n.cancel(id, it.id) } }
+            lancer(c)
         }
         /** La camera a accepte la demande faite depuis l'accueil. */
         fun confirmer(id: String, actif: Boolean) { suivis[id]?.let { it.certainJusqua = SystemClock.elapsedRealtime() + 5_000; it.arme = actif } }

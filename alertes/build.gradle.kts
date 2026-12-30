@@ -15,8 +15,8 @@ android {
         applicationId = "local.sentinelle.alertes"
         minSdk = 30
         targetSdk = 34
-        versionCode = 39
-        versionName = "0.27.0"
+        versionCode = 40
+        versionName = "0.28.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {

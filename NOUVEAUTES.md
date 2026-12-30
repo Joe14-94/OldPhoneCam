@@ -1,5 +1,14 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.28.0
+
+### Améliorations
+
+- **Mise au point bloquée :** derrière une vitre, chaque caméra peut rester réglée au loin, ou à 10, 5 ou 2 m environ, au lieu de viser les gouttes de pluie. À choisir dans les réglages de la caméra.
+- **Droits par téléphone :** dans « Téléphones reconnus », chaque téléphone est en accès complet ou en consultation. En consultation, il reçoit les alertes et regarde le direct et les vidéos, mais la caméra refuse toute autre commande. La liste montre aussi la référence de chaque téléphone.
+- **Confirmation avant de désactiver :** la page de la caméra demande maintenant une confirmation, comme l'accueil d'Alertes.
+- **Notifications par caméra :** sur l'accueil d'Alertes, un bouton coupe ou réactive les notifications d'une caméra sur ce téléphone. La caméra continue de filmer et les alertes restent dans l'historique.
+
 ## 0.27.0
 
 ### Améliorations

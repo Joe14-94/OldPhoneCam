@@ -84,6 +84,8 @@ interface Appareil {
     fun delimiter(face: Face, zones: Zones)
     /** Choisit la partie filmee par cette camera. */
     fun cadrer(face: Face, c: Cadrage)
+    /** Mise au point automatique ou bloquee a une distance. */
+    fun focaliser(face: Face, n: Nettete)
     fun alertesEmbarquee(): Paquet?
     /** Adresse du service cache, ou null si Tor n'est pas disponible. */
     fun adresseTor(): String?
@@ -223,7 +225,7 @@ class Serveur(
         // Seule une session ouverte peut envoyer un gros contenu : mise a jour ou voix.
         val grande = when (premiere[1]) { "/api/maj" -> TAILLE_MAJ; "/api/parler" -> TAILLE_VOIX; else -> 4096 }
         val limite = if (grande > 4096 && premiere[0] == "POST" && entetes["x-sentinelle"] == "1" &&
-            sessions.valide(jeton(entetes))) grande else 4096
+            sessions.valide(jeton(entetes)) && !sessions.consultation(sessions.identifiant(jeton(entetes)))) grande else 4096
         if (taille !in 0..limite) throw RequeteInvalide()
         if (limite > 4096) grosse()
         val corps = ByteArray(taille)
@@ -267,7 +269,7 @@ class Serveur(
             val morceaux = r.chemin.removePrefix("/api/alertes/").split('/')
             val depuis = morceaux.getOrNull(1)?.toLongOrNull()
             if (r.methode != "GET" || morceaux.size != 2 || depuis == null) return texte(404, "Introuvable")
-            return json(alertes.attendre(morceaux[0], depuis, ATTENTE_ALERTES).dropLast(1) + ""","arme":${appareil.surveille},"batterie":${appareil.alimentation.first},"secteur":${appareil.alimentation.second},"android":${appareil.apiAndroid}}""")
+            return json(alertes.attendre(morceaux[0], depuis, ATTENTE_ALERTES).dropLast(1) + ""","arme":${appareil.surveille},"batterie":${appareil.alimentation.first},"secteur":${appareil.alimentation.second},"android":${appareil.apiAndroid},"consultation":${sessions.consultation(jumelages.telephone(r.entetes["x-alertes"]))}}""")
         }
         if (!sessions.valide(r.jeton)) {
             if (r.jeton != null) noter(r, Journal.Acces.INCONNU)
@@ -275,6 +277,10 @@ class Serveur(
         }
 
         if (r.methode == "POST") {
+            // Liste de ce qui est permis, et non de ce qui est interdit : une commande ajoutee plus tard sera refusee par defaut.
+            val moi = sessions.identifiant(r.jeton)
+            if (sessions.consultation(moi) && r.chemin !in CONSULTATION && !(r.chemin == "/api/revoquer" && String(r.corps) == moi))
+                return texte(403, "Ce telephone est en consultation")
             when (r.chemin) {
                 "/api/armer" -> armer(r, true)
                 "/api/desarmer" -> armer(r, false)
@@ -300,6 +306,8 @@ class Serveur(
                     Face.entries.first { it.code == r.chemin.substringAfterLast('/') }, Voile.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/cadrage/arriere", "/api/cadrage/zoom", "/api/cadrage/avant" -> appareil.cadrer(
                     faceDe(r.chemin), Cadrage.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
+                "/api/nettete/arriere", "/api/nettete/zoom", "/api/nettete/avant" -> appareil.focaliser(
+                    faceDe(r.chemin), Nettete.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/zones/arriere", "/api/zones/zoom", "/api/zones/avant" -> appareil.delimiter(
                     faceDe(r.chemin),
                     Zones.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
@@ -334,12 +342,19 @@ class Serveur(
                     val auteur = sessions.identifiant(r.jeton) ?: return texte(403, "Refuse")
                     if (c.size !in 2..3 || !invitations.deposer(c[0], c[1], cleTor, auteur)) return texte(400, "Requete invalide")
                     // Retire pendant cette demande.
-                    if (sessions.identifiant(r.jeton) == null) { invitations.retirer(c[0]); return texte(403, "Refuse") }
+                    if (sessions.identifiant(r.jeton) == null || sessions.consultation(auteur)) { invitations.retirer(c[0]); return texte(403, "Refuse") }
                     val a = if (cleTor != null && tor.inscrire(Invitations.provisoire(c[0]), cleTor)) appareil.adresseTor() else null
                     return json("""{"tor":"${a ?: ""}"}""")
                 }
                 "/api/invitation/etat" -> return json("""{"prise":${invitations.prise(String(r.corps))}}""")
                 "/api/invitation/annuler" -> { invitations.retirer(String(r.corps)); return json("{}") }
+                // « telephone,consultation » ou « telephone,complet ». Personne ne change ses propres droits : il reste toujours un acces complet.
+                "/api/droits" -> {
+                    val c = String(r.corps).split(',')
+                    if (c.size != 2 || c[1] != "consultation" && c[1] != "complet" || c[0] == moi || !sessions.limiter(c[0], c[1] == "consultation")) return texte(400, "Requete invalide")
+                    if (c[1] == "consultation") invitations.retirerDe(c[0])
+                    return json("{}")
+                }
                 "/api/revoquer" -> {
                     val id = String(r.corps)
                     val connu = sessions.revoquer(id)
@@ -363,16 +378,16 @@ class Serveur(
                 }
                 else -> return texte(404, "Introuvable")
             }
-            return json(etat())
+            return json(etat(r))
         }
         return when {
-            r.chemin == "/api/etat" -> json(etat())
+            r.chemin == "/api/etat" -> json(etat(r))
             r.chemin == "/api/appareils" -> {
                 val actuel = sessions.identifiant(r.jeton)
                 val connus = sessions.liste().sortedByDescending { it.vu }
                 val seuls = (tor.telephones() + jumelages.telephones()).distinct().filter { t -> !Invitations.estProvisoire(t) && connus.none { it.id == t } }
                 json((connus.map {
-                    """{"id":"${it.id}","application":${it.application},"cree":${it.cree},"vu":${it.vu},"actuel":${it.id == actuel},"parrain":"${it.parrain}"}"""
+                    """{"id":"${it.id}","application":${it.application},"cree":${it.cree},"vu":${it.vu},"actuel":${it.id == actuel},"parrain":"${it.parrain}","consultation":${it.consultation},"modele":"${journal.modeleDe(it.id)}"}"""
                 } + seuls.map { """{"id":"$it","deconnecte":true}""" }).joinToString(",", "[", "]"))
             }
             r.chemin == "/api/connexions" -> json(journal.json())
@@ -422,7 +437,7 @@ class Serveur(
         appareil.armer(actif)
     }
 
-    private fun etat() = appareil.etatJson().dropLast(1) + ""","stockage":${clips.resume().dropLast(1)},"possibles":${clips.possibles()}}}"""
+    private fun etat(r: Requete) = appareil.etatJson().dropLast(1) + ""","consultation":${sessions.consultation(sessions.identifiant(r.jeton))},"stockage":${clips.resume().dropLast(1)},"possibles":${clips.possibles()}}}"""
 
     private fun faceDe(chemin: String) = Face.entries.first { chemin.endsWith("/" + it.code) }
 
@@ -434,7 +449,7 @@ class Serveur(
         val jeton = sessions.accorder(application = true, parrain = i.auteur ?: "")
         val telephone = sessions.identifiant(jeton)!!
         // Le telephone qui invite vient d'etre retire : son invitation ne vaut plus rien.
-        if (i.auteur != null && sessions.liste().none { it.id == i.auteur }) {
+        if (i.auteur != null && (sessions.liste().none { it.id == i.auteur } || sessions.consultation(i.auteur))) {
             sessions.revoquer(telephone)
             tor.retirer(Invitations.provisoire(id))
             noter(r, Journal.Acces.QR_REFUSE)
@@ -525,6 +540,8 @@ class Serveur(
         const val PAR_ADRESSE = 24
         /** Liaisons sans jeton valable, tous appareils confondus. Le reste des fils sert aux telephones reconnus. */
         const val ANONYMES = 24
+        /** Seules commandes d'un telephone en consultation : rouvrir la page, garder son acces par Tor, se deconnecter. */
+        private val CONSULTATION = setOf("/api/reprise", "/api/tor", "/api/deconnexion")
         private const val ANONYME_MAX = 300_000L
         private const val ENVOI_MAX = 3_600_000L
         /** Direct sans aucune image pendant ce temps : la camera ne filme plus. */
