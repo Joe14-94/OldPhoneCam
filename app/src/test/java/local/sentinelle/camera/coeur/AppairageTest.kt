@@ -94,4 +94,18 @@ class AppairageTest {
         assertEquals(Journal.MAXIMUM, Regex("\"acces\"").findAll(j.json()).count())
         assertTrue("phrase-refusee" in j.json()); assertFalse('<' in j.json())
     }
+
+    @Test fun `le journal garde la reference et chaque activation`() {
+        val f = java.io.File.createTempFile("journal", null); var t = 1L
+        f.writeText("reconnu\t10.0.0.9\tabcd\t1\t1\t1")
+        val j = Journal(f) { t }
+        for (a in listOf(Journal.Acces.ACTIVE, Journal.Acces.DESACTIVE, Journal.Acces.ACTIVE)) { t += 1000; j.noter(a, "tor", "ab12", "Pixel 10 Pro\t\"<b>") }
+        val r = Journal(f) { t }.json()
+        assertEquals(2, Regex("\"active\"").findAll(r).count()); assertEquals(3, Regex("\"modele\":\"Pixel 10 Prob\"").findAll(r).count()); assertTrue("10.0.0.9" in r)
+        assertEquals("Pixel 10 Pro", Journal.modele("Dalvik/2.1.0 (Linux; U; Android 16; Pixel 10 Pro Build/BP1A.1)"))
+        assertEquals("Nexus 5X", Journal.modele("Mozilla/5.0 (Linux; Android 11; Nexus 5X Build/RQ3A; wv) AppleWebKit/537.36"))
+        assertEquals("Android", Journal.modele("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36")); assertEquals("iPhone", Journal.modele("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"))
+        assertEquals("PC Windows", Journal.modele("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")); assertEquals("", Journal.modele(null))
+        f.delete()
+    }
 }

@@ -23,8 +23,8 @@ enum class Cause(val lettre: Char) {
     MOUVEMENT('m'), BRUIT('b'), DEMANDE('d');
 
     companion object {
-        /** Faux seulement pour un mouvement analyse, sans personne, vehicule, bruit ni demande : dans le doute, la video est gardee. */
-        fun aGarder(c: Set<Cause>, analyse: Boolean, tri: Tri) = tri == Tri.TOUT || !analyse || c.any { it != MOUVEMENT && it != AUTRE }
+        /** Faux seulement pour un mouvement analyse, sans personne, vehicule, bruit ni demande, ou explique par un passage hors des zones ([horsZone]) : dans le doute, la video est gardee. */
+        fun aGarder(c: Set<Cause>, analyse: Boolean, tri: Tri, horsZone: Boolean = false) = tri == Tri.TOUT && !horsZone || !analyse || c.any { it != MOUVEMENT && it != AUTRE }
 
         /** Etiquette placee a la fin de l'identifiant du clip : elle est donc authentifiee avec la video. Les types de vehicules la terminent. */
         fun etiquette(c: Set<Cause>, analyse: Boolean, sortes: Set<Sorte> = emptySet()): String {

@@ -145,7 +145,7 @@ class Veille : Service(), Appareil {
                 try {
                     val s = Serveur(Certificat.ecouter(), coffre, clips, this, Sessions(reglages.souvenirs, { reglages.souvenirs = it }), alertes,
                         Jumelages(reglages.jumelages) { reglages.jumelages = it }, accesTor,
-                        invitations, Journal(File(filesDir, "connexions.txt"))) { nom ->
+                        invitations, journal) { nom ->
                         try { assets.open("web/$nom").use { it.readBytes() } } catch (_: Exception) { null }
                     }
                     serveur = s
@@ -291,6 +291,14 @@ class Veille : Service(), Appareil {
     override val surveille get() = reglages.arme
     override val apiAndroid get() = Build.VERSION.SDK_INT
     override val alimentation get() = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)).let { (it?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1) to secteur(it) }
+
+    private val journal by lazy { Journal(File(filesDir, "connexions.txt")) }
+
+    /** Bouton de l'ecran de ce telephone. */
+    fun activerIci() {
+        if (!reglages.arme) journal.noter(Journal.Acces.ACTIVE, "local", modele = Build.MODEL)
+        armer(true)
+    }
 
     override fun armer(actif: Boolean) {
         val change = reglages.arme != actif

@@ -1,5 +1,16 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.27.0
+
+### Améliorations
+
+- **Zones de détection plus précises :** la grille a quatre fois plus de cases. Les réglages existants sont conservés.
+- **Journal de la caméra :** il indique la référence du téléphone qui se connecte et chaque activation ou désactivation de la surveillance.
+
+### Corrections
+
+- **Route exclue :** une personne ou un véhicule n'est retenu que si l'endroit où il touche le sol est dans une zone surveillée. Un véhicule qui passait sur une route exclue pouvait encore déclencher une alerte.
+
 ## 0.26.1
 
 ### Améliorations

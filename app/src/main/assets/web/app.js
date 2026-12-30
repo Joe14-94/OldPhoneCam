@@ -153,7 +153,7 @@ async function montrerAppareils() {
   if (!liste.length) { const li = document.createElement('li'); li.textContent = 'Aucun.'; $('appareils').append(li); }
 }
 
-const ACCES = { phrase: 'Phrase secrète correcte', qr: 'Téléphone relié par QR code', reconnu: 'Ouverture par un téléphone reconnu',
+const ACCES = { phrase: 'Phrase secrète correcte', qr: 'Téléphone relié par QR code', reconnu: 'Ouverture par un téléphone reconnu', active: 'Surveillance activée', desactive: 'Surveillance désactivée',
   'phrase-refusee': 'Phrase secrète incorrecte', bloque: 'Essai pendant le blocage', 'qr-refuse': 'QR code expiré ou déjà utilisé', inconnu: 'Téléphone inconnu, retiré, ou session expirée' };
 let journal = [], lignesJournal = 10;
 async function montrerJournal() {
@@ -171,8 +171,8 @@ function dessinerJournal() {
   $('journal').replaceChildren(...l.slice(0, lignesJournal).map(x => {
     const li = document.createElement('li'), t = document.createElement('span'), d = document.createElement('small');
     li.className = x.reussi ? 'reussi' : 'echec';
-    t.textContent = `${x.reussi ? '✓ Réussie' : '✕ Refusée'} : ${ACCES[x.acces] || x.acces}`;
-    d.textContent = `${quand(x.fin)}, ${chemin(x.origine)}` + (x.fois > 1 ? ` · ${x.fois} fois depuis ${quand(x.debut)}` : '') + (x.telephone ? ` · téléphone ${x.telephone.slice(0, 4)}` : '');
+    t.textContent = (/active$/.test(x.acces) ? '' : x.reussi ? '✓ Réussie : ' : '✕ Refusée : ') + (ACCES[x.acces] || x.acces);
+    d.textContent = `${quand(x.fin)}, ${chemin(x.origine)}` + (x.fois > 1 ? ` · ${x.fois} fois depuis ${quand(x.debut)}` : '') + (x.modele ? ` · ${x.modele}` : '') + (x.telephone ? ` · téléphone ${x.telephone.slice(0, 4)}` : '');
     li.append(t, d); return li;
   }));
   if (!l.length) { const li = document.createElement('li'); li.textContent = 'Aucune tentative.'; $('journal').append(li); }
@@ -384,7 +384,7 @@ function modifierZones(f, face, masque = false) {
   loupes.get(f).entier();
   // Les cases sont placées sur la photo, plus haute que la vidéo.
   arreterDirect(f);
-  const COL = 16, LIG = 12, legende = f.querySelector('figcaption');
+  const COL = masque ? 16 : 32, LIG = COL * 3 / 4, legende = f.querySelector('figcaption');
   const grille = document.createElement('div'), outils = document.createElement('div'), aide = document.createElement('p'), actions = document.createElement('div');
   grille.className = 'grille'; grille.setAttribute('role', 'group'); grille.setAttribute('aria-label', masque ? 'Parties de l\'image à masquer' : 'Zones de détection');
   if (masque) grille.classList.add('masque');
@@ -395,9 +395,10 @@ function modifierZones(f, face, masque = false) {
     c.setAttribute('aria-label', `Ligne ${Math.floor(n / COL) + 1}, colonne ${n % COL + 1}`);
     return c;
   });
+  grille.style.gridTemplate = `repeat(${LIG}, 1fr) / repeat(${COL}, 1fr)`;
   grille.append(...cases);
   // Les cases couvrent toujours la vue entière : celles hors du cadre filmé débordent de l'image et ne se touchent pas.
-  const [cx, cy, cote] = f.dataset.cadrage.split(',').map(Number), libres = cases.map((_, n) => dansCadre(n, f.dataset.cadrage));
+  const [cx, cy, cote] = f.dataset.cadrage.split(',').map(Number), libres = cases.map((_, n) => dansCadre(n, f.dataset.cadrage, COL));
   grille.style.left = -cx / cote * 100 + '%'; grille.style.top = -cy / cote * 100 + '%'; grille.style.right = grille.style.bottom = 'auto';
   grille.style.width = grille.style.height = 1000 / cote * 100 + '%';
   cases.forEach((c, n) => { c.disabled = !libres[n]; c.tabIndex = n === libres.indexOf(true) ? 0 : -1; });
@@ -432,7 +433,7 @@ function modifierZones(f, face, masque = false) {
   const bouton = (texte, classe, action) => { const b = document.createElement('button'); b.textContent = texte; b.className = classe; b.addEventListener('click', action); actions.append(b); return b; };
   const finir = () => { grille.remove(); outils.remove(); legende.hidden = false; };
   aide.className = 'aide';
-  aide.textContent = masque ? 'Touchez ou glissez sur les maisons voisines. Les cases foncées seront masquées dans le direct, les photos et les nouvelles vidéos, et rien n\'y sera détecté : une personne qui passe devant sera masquée aussi. Les anciennes vidéos ne changent pas. Si la caméra bouge, refaites ce réglage.' : 'Touchez ou glissez sur les cases. Vert : surveillé. Sombre : ignoré.';
+  aide.textContent = masque ? 'Touchez ou glissez sur les maisons voisines. Les cases foncées seront masquées dans le direct, les photos et les nouvelles vidéos, et rien n\'y sera détecté : une personne qui passe devant sera masquée aussi. Les anciennes vidéos ne changent pas. Si la caméra bouge, refaites ce réglage.' : 'Touchez ou glissez sur les cases. Vert : surveillé. Sombre : ignoré. Une personne ou un véhicule compte si l\'endroit où il touche le sol est vert : pour une route, assombrissez la chaussée.';
   const valider = bouton('Enregistrer', '', async () => {
     const r = await appel((masque ? '/api/voile/' : '/api/zones/') + face, cases.map(c => active(c) ? '1' : '0').join(''));
     if (r.ok) { finir(); montrerEtat(await r.json()); } else $('message').textContent = masque ? 'Masque non enregistré.' : 'Zones non enregistrées.';
@@ -445,8 +446,8 @@ function modifierZones(f, face, masque = false) {
 }
 
 /** Vrai si la case [n] du quadrillage touche la partie filmée. */
-function dansCadre(n, cadrage) {
-  const [x, y, c] = cadrage.split(',').map(Number), l = 1000 / 16, h = 1000 / 12, a = n % 16 * l, b = Math.floor(n / 16) * h;
+function dansCadre(n, cadrage, col) {
+  const [x, y, c] = cadrage.split(',').map(Number), l = 1000 / col, h = l * 4 / 3, a = n % col * l, b = Math.floor(n / col) * h;
   return a < x + c - 0.5 && a + l > x + 0.5 && b < y + c - 0.5 && b + h > y + 0.5;
 }
 
@@ -495,7 +496,7 @@ $('texteVideos').textContent = `${k.clips} · ${go(k.octets)} sur ${go(k.octetsM
     const f = [...$('vues').children].find(x => x.dataset.face === c.face) || creerVue(c.face);
     f.querySelector('.plan').className = 'plan r' + c.rotation;
     f.querySelector('.cadre').classList.toggle('vertical', c.rotation % 180 !== 0);
-    const cadrage = c.cadrage || '0,0,1000', cote = +cadrage.split(',')[2], vues = [...c.zones].filter((_, n) => dansCadre(n, cadrage));
+    const cadrage = c.cadrage || '0,0,1000', cote = +cadrage.split(',')[2], vues = [...c.zones].filter((_, n) => dansCadre(n, cadrage, 32));
     const part = Math.round(vues.filter(x => x === '1').length / vues.length * 100);
     f.querySelector('span').textContent = NOMS[c.face] + (c.etat === 'camera active' ? '' : ` : ${c.etat}`) + (cote < 1000 ? ` · cadrée ×${(1000 / cote).toFixed(1).replace('.', ',')}` : '') + (part === 0 ? ' · rien de surveillé dans ce cadre' : part < 100 ? ` · zones ${part} %` : '') + ((c.voile || '').includes('1') ? ' · masque' : '');
     const son = f.querySelector('.son');

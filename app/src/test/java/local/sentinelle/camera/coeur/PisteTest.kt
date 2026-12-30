@@ -96,4 +96,43 @@ class PisteTest {
             assertTrue("$lum $v : $nouveau", nouveau >= 1)
         }
     }
+
+    /** Route sur les lignes 6 a 11, propriete en dessous ; au-dessus, le ciel et les facades sont restes surveilles. */
+    private val route = Zones.lire(String(CharArray(768) { if (it / 32 in 6..11) '0' else '1' }))!!
+    private fun voiture(x: Int, y: Int) = Objet(Genre.VEHICULE, 0.8f, Cadre(x, y, 120, 70))
+    private fun passer(z: Zones, y: Int, bouge: Cadre, sol: Zones = z): Pair<Int, Int> {
+        val s = Suivi(640, 480); val m = BooleanArray(768) { it % 32 in bouge.x until bouge.x + bouge.l && it / 32 in bouge.y until bouge.y + bouge.h && z.cases[it] }
+        var r = 0; var e = 0
+        for (i in 0..4) { if (s.retenir(listOf(voiture(i * 100, y)), m, Carre.entier(640, 480), i * 1000L, sol) != null) r++; if (s.explique) e++ }
+        return r to e
+    }
+    @Test fun `un vehicule sur une route exclue ne compte pas, meme s'il deborde`() {
+        // Toit au-dessus de la route, roues dessus : 160 a 230 points de haut.
+        assertTrue(passer(Zones.TOUT, 160, Cadre(0, 0, 32, 24)).first > 0)
+        assertEquals(0, passer(route, 160, Cadre(0, 0, 32, 24)).first); assertEquals(0, passer(route, 90, Cadre(0, 4, 32, 2)).first)
+        // Une branche bouge dans la propriete pendant le passage : le vehicule ne doit pas etre pris a sa place.
+        assertTrue(passer(route, 160, Cadre(20, 18, 4, 4), Zones.TOUT).first > 0)
+        assertEquals(0 to 0, passer(route, 160, Cadre(20, 18, 4, 4)))
+        // Dans la propriete, le meme vehicule compte.
+        assertTrue(passer(route, 300, Cadre(0, 12, 32, 12)).first >= 3)
+    }
+    @Test fun `le mouvement d'un vehicule hors zone est explique`() {
+        val s = Suivi(640, 480); val m = BooleanArray(768) { it / 32 == 12 && it % 32 in 5..11 }
+        assertNull(s.retenir(listOf(voiture(100, 165)), m, Carre.entier(640, 480), 0, route)); assertTrue(s.explique)
+        assertFalse(Cause.aGarder(setOf(Cause.MOUVEMENT), true, Tri.TOUT, true)); assertTrue(Cause.aGarder(setOf(Cause.MOUVEMENT), true, Tri.TOUT))
+        assertTrue(Cause.aGarder(setOf(Cause.MOUVEMENT, Cause.PERSONNE), true, Tri.TOUT, true)); assertTrue(Cause.aGarder(setOf(Cause.MOUVEMENT), false, Tri.UTILES, true))
+    }
+    @Test fun `le bas de l'objet suit la rotation de l'image`() {
+        // Seule une bande est surveillee, contre le cote qui est en bas une fois l'image redressee.
+        fun vu(angle: Int, garde: (Int, Int) -> Boolean): Boolean {
+            val z = Zones.lire(String(CharArray(768) { if (garde(it % 32, it / 32)) '1' else '0' }))!!
+            return Suivi(640, 480).retenir(listOf(Objet(Genre.PERSONNE, 0.9f, Cadre(200, 160, 160, 160))), BooleanArray(768) { true }, Carre.entier(640, 480), 0, z, angle) != null
+        }
+        val cotes = mapOf<Int, (Int, Int) -> Boolean>(0 to { _, y -> y in 14..15 }, 90 to { x, _ -> x in 16..17 }, 180 to { _, y -> y in 8..9 }, 270 to { x, _ -> x in 10..11 })
+        for ((a, z) in cotes) for (b in cotes.keys) assertEquals("$a $b", a == b, vu(b, z))
+    }
+    @Test fun `les anciennes zones gardent leur place`() {
+        val z = Zones.lire(String(CharArray(192) { if (it == 5 * 16 + 3) '1' else '0' }))!!
+        assertEquals(listOf(10 * 32 + 6, 10 * 32 + 7, 11 * 32 + 6, 11 * 32 + 7), z.cases.indices.filter { z.cases[it] })
+    }
 }

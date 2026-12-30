@@ -4,7 +4,7 @@ import kotlin.math.abs
 
 /** Quadrillage choisi par l'utilisateur, dans le repere du capteur (avant rotation de l'image). */
 class Zones private constructor(val texte: String, cadrage: Cadrage = Cadrage.ENTIER, voile: Voile = Voile.AUCUN) {
-    /** Cases du detecteur a surveiller dans la vue cadree. Sans cadrage, chaque case du quadrillage en couvre 2 x 2. */
+    /** Cases du detecteur a surveiller dans la vue cadree. Sans cadrage, ce sont celles du quadrillage. */
     val cases = BooleanArray(Detecteur.COLONNES * Detecteur.LIGNES) {
         val k = cadrage.part
         val f = Fraction(cadrage.x / 1000f + it % Detecteur.COLONNES * k / Detecteur.COLONNES, cadrage.y / 1000f + it / Detecteur.COLONNES * k / Detecteur.LIGNES,
@@ -18,13 +18,19 @@ class Zones private constructor(val texte: String, cadrage: Cadrage = Cadrage.EN
     fun sans(v: Voile, cadrage: Cadrage = Cadrage.ENTIER): Zones = if (v.vide && cadrage.entier) this else Zones(texte, cadrage, v)
 
     companion object {
-        const val COLONNES = 16
-        const val LIGNES = 12
+        const val COLONNES = 32
+        const val LIGNES = 24
         val TOUT = Zones("1".repeat(COLONNES * LIGNES))
 
-        /** Null si le texte est mal forme ou si aucune case n'est active. */
-        fun lire(t: String?): Zones? =
-            if (t != null && t.length == COLONNES * LIGNES && t.all { it == '0' || it == '1' } && '1' in t) Zones(t) else null
+        /** Null si le texte est mal forme ou si aucune case n'est active. Avant la version 0.27.0, les cases etaient deux fois plus larges et plus hautes. */
+        fun lire(t: String?): Zones? {
+            if (t == null || t.any { it != '0' && it != '1' } || '1' !in t) return null
+            return when (t.length) {
+                COLONNES * LIGNES -> Zones(t)
+                COLONNES * LIGNES / 4 -> Zones(String(CharArray(COLONNES * LIGNES) { t[it / COLONNES / 2 * (COLONNES / 2) + it % COLONNES / 2] }))
+                else -> null
+            }
+        }
     }
 }
 

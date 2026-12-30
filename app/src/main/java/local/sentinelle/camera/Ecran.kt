@@ -107,7 +107,7 @@ class Ecran : Activity() {
             page.texte("Placez ce téléphone face à la zone à surveiller, puis activez la surveillance.")
             page.principal("Activer la surveillance") { b ->
                 val v = Veille.enCours
-                if (v == null) b.text = "Démarrage en cours, touchez de nouveau" else { v.armer(true); afficher() }
+                if (v == null) b.text = "Démarrage en cours, touchez de nouveau" else { v.activerIci(); afficher() }
             }
         }
 

@@ -40,6 +40,6 @@ class VoileTest {
     }
     @Test fun `un masque mal forme est refuse, un masque vide ne fait rien`() {
         for (t in listOf(null, "", "1".repeat(191), "x".repeat(192))) assertNull(Voile.lire(t))
-        val o = image(); val c = o.copyOf(); Voile.AUCUN.poser(o, l, h); assertArrayEquals(c, o); assertEquals("1".repeat(192), Zones.TOUT.sans(Voile.AUCUN).texte)
+        val o = image(); val c = o.copyOf(); Voile.AUCUN.poser(o, l, h); assertArrayEquals(c, o); assertEquals("1".repeat(768), Zones.TOUT.sans(Voile.AUCUN).texte)
     }
 }

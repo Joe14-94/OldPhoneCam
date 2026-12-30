@@ -164,6 +164,9 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private var dernierSuivi = 0L
     /** Toute l'image a change d'un coup pendant ce clip : peut-etre quelqu'un qui couvre la camera. */
     private var bascule = false
+    /** Analyses de ce clip dont le mouvement vient d'un objet hors des zones, et les autres. */
+    private var horsZone = 0
+    private var ailleurs = 0
     private val avant = ArrayDeque<Morceau>()
     private var clip: EnCours? = null
     /** Images depuis la derniere image complete : un spectateur qui arrive voit tout de suite quelque chose. */
@@ -611,7 +614,8 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val mobiles = detecteur.mobiles
         val instant = instantUs
         val n = ouverture
-        reconnaissance.chercher(image, L_VUE, H_VUE, vue, Math.floorMod(rotation(), 360)) { r ->
+        val zones = surveillees; val angle = Math.floorMod(rotation(), 360)
+        reconnaissance.chercher(image, L_VUE, H_VUE, vue, angle) { r ->
             h.post {
                 rechercheEnCours = false
                 // Camera rouverte entre-temps : cette image peut dater d'avant un nouveau masque.
@@ -619,7 +623,12 @@ class Camera(private val contexte: Context, private val face: Face, private val 
                 if (r == null) { if (clip != null) alerterMouvement(t) }
                 else {
                     dernierResultat = SystemClock.elapsedRealtime()
-                    if (clip != null) { analyse = true; suivi.retenir(r, mobiles, vue, t)?.let { reconnu(it, image, t, instant) } }
+                    if (clip != null) {
+                        analyse = true
+                        val o = suivi.retenir(r, mobiles, vue, t, zones, angle)
+                        if (suivi.explique) horsZone++ else ailleurs++
+                        if (o != null) reconnu(o, image, t, instant)
+                    }
                 }
             }
         }
@@ -635,12 +644,13 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val mobiles = detecteur.mobiles
         val instant = instantUs
         val n = ouverture
-        reconnaissance.chercher(image, L_VUE, H_VUE, vue, Math.floorMod(rotation(), 360)) { r ->
+        val zones = surveillees; val angle = Math.floorMod(rotation(), 360)
+        reconnaissance.chercher(image, L_VUE, H_VUE, vue, angle) { r ->
             h.post {
                 rechercheEnCours = false
                 if (r == null || session == null || n != ouverture) return@post
                 dernierResultat = SystemClock.elapsedRealtime()
-                val o = suivi.retenir(r, mobiles, vue, t) ?: return@post
+                val o = suivi.retenir(r, mobiles, vue, t, zones, angle) ?: return@post
                 if (!pisteur.confirmer(o, t) && !suivi.avance(o)) return@post
                 val c = o.cases(L_VUE, H_VUE)
                 evenement(t, Cause.MOUVEMENT, cadre = c, taille = c.l * c.h)
@@ -696,6 +706,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         sortes.clear()
         copies = 0
         bascule = false
+        horsZone = 0; ailleurs = 0
         traces = Traces()
         vignette = null
         imageVignette = null
@@ -779,7 +790,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     }
 
     private fun identifiant() = idClip + "-" + Cause.etiquette(causes, analyse, Sorte.retenues(sortes))
-    private fun aGarder() = bascule || Cause.aGarder(causes, analyse, tri)
+    private fun aGarder() = bascule || Cause.aGarder(causes, analyse, tri, horsZone > 0 && horsZone >= ailleurs)
 
     /** Images et positions connues a cet instant. A calculer sur le fil « camera », a chiffrer sur l'autre. */
     private fun annexes(c: EnCours): () -> Clips.Annexes {

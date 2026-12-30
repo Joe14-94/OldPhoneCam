@@ -261,7 +261,7 @@ class Serveur(
         }
         if (r.chemin.startsWith("/api/alertes/")) {
             if (!jumelages.valide(r.entetes["x-alertes"])) {
-                if (r.entetes["x-alertes"] != null) journal.noter(Journal.Acces.INCONNU, r.origine)
+                if (r.entetes["x-alertes"] != null) noter(r, Journal.Acces.INCONNU)
                 return texte(401, "Jumelage requis")
             }
             val morceaux = r.chemin.removePrefix("/api/alertes/").split('/')
@@ -270,14 +270,14 @@ class Serveur(
             return json(alertes.attendre(morceaux[0], depuis, ATTENTE_ALERTES).dropLast(1) + ""","arme":${appareil.surveille},"batterie":${appareil.alimentation.first},"secteur":${appareil.alimentation.second},"android":${appareil.apiAndroid}}""")
         }
         if (!sessions.valide(r.jeton)) {
-            if (r.jeton != null) journal.noter(Journal.Acces.INCONNU, r.origine)
+            if (r.jeton != null) noter(r, Journal.Acces.INCONNU)
             return texte(401, "Connexion requise")
         }
 
         if (r.methode == "POST") {
             when (r.chemin) {
-                "/api/armer" -> appareil.armer(true)
-                "/api/desarmer" -> appareil.armer(false)
+                "/api/armer" -> armer(r, true)
+                "/api/desarmer" -> armer(r, false)
                 "/api/tourner/arriere", "/api/tourner/zoom", "/api/tourner/avant" -> appareil.tourner(faceDe(r.chemin))
                 "/api/capteurs" -> appareil.choisir(Face.lireListe(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/enregistrer" -> appareil.enregistrer()
@@ -325,7 +325,7 @@ class Serveur(
                 }
                 "/api/jumeler" -> return json("""{"jeton":"${jumelages.creer(sessions.identifiant(r.jeton))}"}""")
                 // Page rouverte : prolonge le cookie, que les navigateurs limitent a 400 jours.
-                "/api/reprise" -> { journal.noter(Journal.Acces.RECONNU, r.origine, sessions.identifiant(r.jeton) ?: ""); return Reponse(200, JSON, "{}".toByteArray(), entetes =
+                "/api/reprise" -> { noter(r, Journal.Acces.RECONNU, sessions.identifiant(r.jeton) ?: ""); return Reponse(200, JSON, "{}".toByteArray(), entetes =
                     if (sessions.identifiant(r.jeton) != null) listOf("Set-Cookie: $COOKIE=${r.jeton}; Max-Age=$SOUVENIR; $OPTIONS") else emptyList()) }
                 // Un telephone deja relie en invite un autre : « empreinte du secret,cle scellee[,cle Tor publique] ».
                 "/api/invitation" -> {
@@ -415,6 +415,13 @@ class Serveur(
         else Reponse(206, BINAIRE, fichier = f, entetes = listOf("Content-Range: bytes $n-${total - 1}/$total"), debut = n)
     }
 
+    private fun noter(r: Requete, acces: Journal.Acces, telephone: String = "") = journal.noter(acces, r.origine, telephone, Journal.modele(r.entetes["user-agent"]))
+
+    private fun armer(r: Requete, actif: Boolean) {
+        if (appareil.surveille != actif) noter(r, if (actif) Journal.Acces.ACTIVE else Journal.Acces.DESACTIVE, sessions.identifiant(r.jeton) ?: "")
+        appareil.armer(actif)
+    }
+
     private fun etat() = appareil.etatJson().dropLast(1) + ""","stockage":${clips.resume().dropLast(1)},"possibles":${clips.possibles()}}}"""
 
     private fun faceDe(chemin: String) = Face.entries.first { chemin.endsWith("/" + it.code) }
@@ -423,19 +430,19 @@ class Serveur(
     private fun accepter(r: Requete): Reponse {
         val id = String(r.corps)
         val i = invitations.prendre(id)
-        if (i == null) { journal.noter(Journal.Acces.QR_REFUSE, r.origine); return texte(404, "Invitation expiree ou deja utilisee") }
+        if (i == null) { noter(r, Journal.Acces.QR_REFUSE); return texte(404, "Invitation expiree ou deja utilisee") }
         val jeton = sessions.accorder(application = true, parrain = i.auteur ?: "")
         val telephone = sessions.identifiant(jeton)!!
         // Le telephone qui invite vient d'etre retire : son invitation ne vaut plus rien.
         if (i.auteur != null && sessions.liste().none { it.id == i.auteur }) {
             sessions.revoquer(telephone)
             tor.retirer(Invitations.provisoire(id))
-            journal.noter(Journal.Acces.QR_REFUSE, r.origine)
+            noter(r, Journal.Acces.QR_REFUSE)
             return texte(404, "Invitation annulee")
         }
         // Meme cle, nouveau nom : Tor n'est pas relance.
         if (i.tor != null) tor.inscrire(telephone, i.tor)
-        journal.noter(Journal.Acces.QR, r.origine, telephone)
+        noter(r, Journal.Acces.QR, telephone)
         return Reponse(200, JSON, """{"scelle":"${i.scelle}","alertes":"${jumelages.creer(telephone)}"}""".toByteArray(),
             entetes = listOf("Set-Cookie: $COOKIE=$jeton; Max-Age=$SOUVENIR; $OPTIONS"))
     }
@@ -445,11 +452,11 @@ class Serveur(
         val souvenir = r.entetes["x-souvenir"]
         val bloque = sessions.attente(r.origine) > 0
         val jeton = sessions.ouvrir(souvenir != null, souvenir == "application", r.origine) { acces != null && acces.size == 32 && coffre.accesValide(acces) }
-        if (jeton != null) journal.noter(Journal.Acces.PHRASE, r.origine, sessions.identifiant(jeton) ?: "")
+        if (jeton != null) noter(r, Journal.Acces.PHRASE, sessions.identifiant(jeton) ?: "")
         if (jeton != null) return Reponse(200, JSON, "{}".toByteArray(),
             entetes = listOf("Set-Cookie: $COOKIE=$jeton; Max-Age=${if (souvenir != null) SOUVENIR else Sessions.DUREE / 1000}; $OPTIONS"))
         val attente = sessions.attente(r.origine)
-        journal.noter(if (bloque) Journal.Acces.BLOQUE else Journal.Acces.PHRASE_REFUSEE, r.origine)
+        noter(r, if (bloque) Journal.Acces.BLOQUE else Journal.Acces.PHRASE_REFUSEE)
         return if (attente > 0) json("""{"attente":${attente / 1000 + 1}}""", 429) else json("{}", 401)
     }
 

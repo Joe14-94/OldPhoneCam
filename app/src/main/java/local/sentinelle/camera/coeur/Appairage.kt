@@ -119,14 +119,14 @@ class Invitations(private val maintenant: () -> Long = System::currentTimeMillis
     }
 }
 
-/** Journal des connexions, reussies ou non. Ni la phrase, ni la cle, ni le jeton essayes n'y figurent. */
+/** Journal des connexions, reussies ou non, et des activations de la surveillance. Ni la phrase, ni la cle, ni le jeton essayes n'y figurent. */
 class Journal(private val fichier: File? = null, private val maintenant: () -> Long = System::currentTimeMillis) {
     enum class Acces(val code: String, val reussi: Boolean) {
-        PHRASE("phrase", true), QR("qr", true), RECONNU("reconnu", true),
+        PHRASE("phrase", true), QR("qr", true), RECONNU("reconnu", true), ACTIVE("active", true), DESACTIVE("desactive", true),
         PHRASE_REFUSEE("phrase-refusee", false), BLOQUE("bloque", false), QR_REFUSE("qr-refuse", false), INCONNU("inconnu", false)
     }
-    class Ligne(val acces: Acces, val origine: String, val telephone: String, val debut: Long, var fin: Long, var fois: Int) {
-        val texte get() = "${acces.code}\t$origine\t$telephone\t$debut\t$fin\t$fois"
+    class Ligne(val acces: Acces, val origine: String, val telephone: String, val debut: Long, var fin: Long, var fois: Int, /** Reference que le telephone donne de lui-meme : utile, mais pas une preuve. */ val modele: String = "") {
+        val texte get() = "${acces.code}\t$origine\t$telephone\t$debut\t$fin\t$fois\t$modele"
     }
 
     private val lignes = ArrayList<Ligne>()
@@ -138,19 +138,20 @@ class Journal(private val fichier: File? = null, private val maintenant: () -> L
 
     private fun lire(t: String): Ligne? {
         val m = t.split('\t')
-        if (m.size != 6) return null
-        return Ligne(Acces.entries.firstOrNull { it.code == m[0] } ?: return null, m[1], m[2], m[3].toLongOrNull() ?: return null, m[4].toLongOrNull() ?: return null, m[5].toIntOrNull() ?: return null)
+        if (m.size !in 6..7) return null
+        return Ligne(Acces.entries.firstOrNull { it.code == m[0] } ?: return null, m[1], m[2], m[3].toLongOrNull() ?: return null, m[4].toLongOrNull() ?: return null, m[5].toIntOrNull() ?: return null, m.getOrElse(6) { "" })
     }
 
     @Synchronized
-    fun noter(acces: Acces, origine: String, telephone: String = "") {
+    fun noter(acces: Acces, origine: String, telephone: String = "", modele: String = "") {
         val t = maintenant()
         val o = origine.filter { it.isLetterOrDigit() || it in ".:%-" }.take(60)
+        val q = nettoyer(modele)
         // Une rafale de tentatives ne doit ni effacer le reste du journal, ni user le stockage.
-        val meme = lignes.takeLast(20).lastOrNull { it.acces == acces && it.origine == o && it.telephone == telephone && t - it.fin in 0..REGROUPER }
+        val meme = if (acces == Acces.ACTIVE || acces == Acces.DESACTIVE) null else lignes.takeLast(20).lastOrNull { it.modele == q && it.acces == acces && it.origine == o && it.telephone == telephone && t - it.fin in 0..REGROUPER }
         if (meme != null) { meme.fin = t; meme.fois++; if (t - ecrit in 0..60_000) return }
         else {
-            lignes.add(Ligne(acces, o, telephone, t, t, 1))
+            lignes.add(Ligne(acces, o, telephone, t, t, 1, q))
             // Les connexions ordinaires partent avant les echecs.
             while (lignes.size > MAXIMUM) lignes.removeAt(lignes.indexOfFirst { it.acces == Acces.RECONNU }.takeIf { it in 0 until MAXIMUM / 2 } ?: 0)
         }
@@ -166,11 +167,22 @@ class Journal(private val fichier: File? = null, private val maintenant: () -> L
     /** Du plus recent au plus ancien. */
     @Synchronized
     fun json() = lignes.sortedByDescending { it.fin }.joinToString(",", "[", "]") {
-        """{"acces":"${it.acces.code}","reussi":${it.acces.reussi},"origine":"${it.origine}","telephone":"${it.telephone.filter(Char::isLetterOrDigit)}","debut":${it.debut},"fin":${it.fin},"fois":${it.fois}}"""
+        """{"acces":"${it.acces.code}","reussi":${it.acces.reussi},"origine":"${it.origine}","telephone":"${it.telephone.filter(Char::isLetterOrDigit)}","modele":"${it.modele}","debut":${it.debut},"fin":${it.fin},"fois":${it.fois}}"""
     }
 
     companion object {
         const val MAXIMUM = 300
         const val REGROUPER = 600_000L
+        private fun nettoyer(m: String) = m.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in " .-_()+" }.trim().take(40)
+
+        /** Reference du telephone, lue dans l'en-tete que le systeme ajoute a chaque demande : « Android 16; Pixel 10 Pro Build/… ». Vide si elle manque. */
+        fun modele(agent: String?): String {
+            val a = agent?.take(400) ?: return ""
+            // Les navigateurs recents remplacent la reference par « K ».
+            Regex("Android [^;)]*;(?: [a-z]{2}[-_][A-Za-z]{2};)? *([^;)]+)").find(a)?.let { r ->
+                return nettoyer(r.groupValues[1].substringBefore(" Build/")).let { if (it == "K" || it.isEmpty()) "Android" else it }
+            }
+            return listOf("iPhone" to "iPhone", "iPad" to "iPad", "Windows" to "PC Windows", "Macintosh" to "Mac", "Android" to "Android", "Linux" to "Linux").firstOrNull { it.first in a }?.second ?: ""
+        }
     }
 }

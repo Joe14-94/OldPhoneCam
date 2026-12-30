@@ -150,21 +150,54 @@ class Suivi(private val largeur: Int, private val hauteur: Int) {
     /** Derniers vehicules vus par le modele et raison du choix, sans image ni date. */
     val bilans = java.util.concurrent.ConcurrentLinkedDeque<String>()
 
-    /** [mobiles] : cases en mouvement dans les zones surveillees. [vue] : partie de l'image analysee. */
-    fun retenir(objets: List<Objet>, mobiles: BooleanArray, vue: Carre, t: Long): Objet? {
+    /** Vrai si, a la derniere analyse, un objet pose hors des zones suffit a expliquer le mouvement vu dans les zones. */
+    var explique = false; private set
+
+    /**
+     * [mobiles] : cases en mouvement dans les zones surveillees. [vue] : partie de l'image analysee.
+     * [zones] : cases surveillees ; [angle] : rotation qui redresse l'image. Un objet compte si l'endroit ou il est pose est surveille.
+     */
+    fun retenir(objets: List<Objet>, mobiles: BooleanArray, vue: Carre, t: Long, zones: Zones = Zones.TOUT, angle: Int = 0): Objet? {
         val surs = objets.filter { it.score >= vision.scoreMin }
         val immobiles = garer(surs, vue, t)
         avancent = avancer(objets, immobiles, mobiles, t)
-        val bougent = surs.filter { it !in immobiles && (it in avancent || part(it, mobiles) >= if (it.genre == Genre.PERSONNE) PART_PERSONNE else PART_VEHICULE) }
+        val dehors = surs.filter { !pose(it.zone, zones, angle) }
+        explique = dehors.any { it !in immobiles } && restent(mobiles, dehors) < RESTE_MIN
+        val bougent = surs.filter { it !in immobiles && it !in dehors && (it in avancent || part(it, mobiles) >= if (it.genre == Genre.PERSONNE) PART_PERSONNE else PART_VEHICULE) }
         // Un score moyen doit etre confirme par une seconde image.
         val retenus = bougent.filter { o -> o.score >= vision.scoreNet || indices[o.genre].let { it != null && t - it <= CONFIRMATION } }
         for (o in bougent) indices[o.genre] = t
         objets.filter { it.genre == Genre.VEHICULE }.maxByOrNull { it.score }?.let {
             bilans.addLast("${(it.score * 100).toInt()} %, largeur ${it.zone.l}, place ${it.zone.x + it.zone.l / 2}, mobile ${(part(it, mobiles) * 100).toInt()} % : " + when {
-                it in retenus -> if (it in avancent) "retenu, il avance" else "retenu"; it.score < vision.scoreMin -> "score faible"; it in immobiles -> "gare"; it !in bougent -> "trop peu mobile"; else -> "a confirmer" })
+                it in retenus -> if (it in avancent) "retenu, il avance" else "retenu"; it.score < vision.scoreMin -> "score faible"; it in immobiles -> "gare"; it in dehors -> "hors zone"; it !in bougent -> "trop peu mobile"; else -> "a confirmer" })
             while (bilans.size > 12) bilans.removeFirst()
         }
         return retenus.minWithOrNull(compareBy({ it.genre }, { -it.score }))
+    }
+
+    /** Vrai si le bas de l'objet, la ou il touche le sol, est surveille. Coupe par le bas de l'image, il est juge en entier. */
+    private fun pose(c: Cadre, zones: Zones, angle: Int): Boolean {
+        val bord = when (angle) { 90 -> c.x + c.l >= largeur - 2; 180 -> c.y <= 2; 270 -> c.x <= 2; else -> c.y + c.h >= hauteur - 2 }
+        val q = if (bord) c else when (angle) {
+            90 -> Cadre(c.x + c.l - c.l / BAS, c.y, c.l / BAS, c.h); 180 -> Cadre(c.x, c.y, c.l, c.h / BAS)
+            270 -> Cadre(c.x, c.y, c.l / BAS, c.h); else -> Cadre(c.x, c.y + c.h - c.h / BAS, c.l, c.h / BAS)
+        }
+        var n = 0
+        for (v in 0 until POINTS) for (u in 0 until POINTS) {
+            val x = ((q.x + (u + 0.5f) * q.l / POINTS) * Detecteur.COLONNES / largeur).toInt().coerceIn(0, Detecteur.COLONNES - 1)
+            val y = ((q.y + (v + 0.5f) * q.h / POINTS) * Detecteur.LIGNES / hauteur).toInt().coerceIn(0, Detecteur.LIGNES - 1)
+            if (zones.cases[y * Detecteur.COLONNES + x]) n++
+        }
+        return 2 * n >= POINTS * POINTS
+    }
+
+    /** Cases en mouvement que ces objets n'expliquent pas. Une case de marge : l'ombre et le flou debordent. */
+    private fun restent(mobiles: BooleanArray, objets: List<Objet>): Int {
+        val l = objets.map { it.cases(largeur, hauteur) }
+        return mobiles.indices.count { i ->
+            val x = i % Detecteur.COLONNES; val y = i / Detecteur.COLONNES
+            mobiles[i] && l.none { x in it.x - 1..it.x + it.l && y in it.y - 1..it.y + it.h }
+        }
     }
 
     private fun part(o: Objet, mobiles: BooleanArray): Float {
@@ -252,6 +285,10 @@ class Suivi(private val largeur: Int, private val hauteur: Int) {
     companion object {
         /** En dessous, aucun reglage ne retient un objet. */
         val SCORE_MIN = Vision.entries.minOf { it.scoreMin }
+        /** Le bas d'un objet : le quart de sa hauteur. */
+        private const val BAS = 4
+        private const val POINTS = 8
+        private const val RESTE_MIN = 3
         private const val CONFIRMATION = 3_000L
         private const val PART_PERSONNE = 0.12f
         private const val PART_VEHICULE = 0.25f

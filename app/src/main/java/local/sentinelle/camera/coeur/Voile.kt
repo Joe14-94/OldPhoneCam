@@ -4,7 +4,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 
 /**
- * Cases a masquer, comme les maisons voisines, sur le quadrillage des zones et dans le repere du capteur. Le masque est pose avant
+ * Cases a masquer, comme les maisons voisines, sur un quadrillage de 16 x 12 et dans le repere du capteur. Le masque est pose avant
  * tout affichage, toute analyse et tout enregistrement : chaque case devient une couleur unie, impossible a retablir.
  */
 class Voile private constructor(val texte: String) {
@@ -34,13 +34,13 @@ class Voile private constructor(val texte: String) {
         }
     }
 
-    private fun fraction(c: Cadre) = Fraction(c.x.toFloat() / Zones.COLONNES, c.y.toFloat() / Zones.LIGNES, 1f / Zones.COLONNES, 1f / Zones.LIGNES)
+    private fun fraction(c: Cadre) = Fraction(c.x.toFloat() / COLONNES, c.y.toFloat() / LIGNES, 1f / COLONNES, 1f / LIGNES)
 
     /** [f] : partie de la vue entiere. Vrai si une case masquee la touche. */
     fun touche(f: Fraction) = !vide && cases().any { val m = fraction(it)
         m.x < f.x + f.l - 1e-4f && f.x < m.x + m.l - 1e-4f && m.y < f.y + f.h - 1e-4f && f.y < m.y + m.h - 1e-4f }
 
-    private fun cases() = texte.indices.filter { texte[it] == '1' }.map { Cadre(it % Zones.COLONNES, it / Zones.COLONNES, 1, 1) }
+    private fun cases() = texte.indices.filter { texte[it] == '1' }.map { Cadre(it % COLONNES, it / COLONNES, 1, 1) }
 
     /**
      * Memes cases dans la video, un peu elargies. Celles du bord vont jusqu'au bord de la video, qui peut montrer plus que l'image du direct.
@@ -50,16 +50,18 @@ class Voile private constructor(val texte: String) {
         val marge = if (cadrage.entier) MARGE else MARGE_CADREE
         val x0 = if (c.x == 0) 0f else (f.x - marge).coerceIn(0f, 1f)
         val y0 = if (c.y == 0) 0f else (f.y - marge).coerceIn(0f, 1f)
-        val x1 = if (c.x == Zones.COLONNES - 1) 1f else (f.x + f.l + marge).coerceIn(0f, 1f)
-        val y1 = if (c.y == Zones.LIGNES - 1) 1f else (f.y + f.h + marge).coerceIn(0f, 1f)
+        val x1 = if (c.x == COLONNES - 1) 1f else (f.x + f.l + marge).coerceIn(0f, 1f)
+        val y1 = if (c.y == LIGNES - 1) 1f else (f.y + f.h + marge).coerceIn(0f, 1f)
         if (x1 <= x0 || y1 <= y0) null else Fraction(x0, y0, x1 - x0, y1 - y0)
     }
 
     companion object {
+        const val COLONNES = 16
+        const val LIGNES = 12
         private const val MARGE = 0.006f
         /** Couvre l'arrondi du cadre par le telephone, voir [Cadrage.conforme]. */
         private const val MARGE_CADREE = 0.02f
-        val AUCUN = Voile("0".repeat(Zones.COLONNES * Zones.LIGNES))
-        fun lire(t: String?): Voile? = if (t != null && t.length == Zones.COLONNES * Zones.LIGNES && t.all { it == '0' || it == '1' }) Voile(t) else null
+        val AUCUN = Voile("0".repeat(COLONNES * LIGNES))
+        fun lire(t: String?): Voile? = if (t != null && t.length == COLONNES * LIGNES && t.all { it == '0' || it == '1' }) Voile(t) else null
     }
 }

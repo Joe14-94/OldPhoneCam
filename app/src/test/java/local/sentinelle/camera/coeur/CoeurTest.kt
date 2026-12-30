@@ -806,6 +806,9 @@ class ServeurTest {
         get(p, "/api/etat", "sentinelle=${"0".repeat(64)}")
         val j = get(p, "/api/connexions", second)
         for (x in listOf("phrase", "phrase-refusee", "qr", "qr-refuse", "inconnu")) assertTrue(x, "\"acces\":\"$x\"" in j)
+        for (c in listOf("desarmer", "desarmer", "armer")) post(p, "/api/$c", "", "X-Sentinelle: 1\r\nCookie: $second\r\nUser-Agent: Dalvik/2.1.0 (Linux; U; Android 16; Pixel 10 Pro Build/X)")
+        val k = get(p, "/api/connexions", second); val qui = "\"telephone\":\"${Coffre.sha256(second.substringAfter('=').toByteArray()).hex().take(16)}\",\"modele\":\"Pixel 10 Pro\""
+        assertEquals(1, Regex("\"desactive\"").findAll(k).count()); assertTrue(k, Regex(Regex.escape(qui)).findAll(k).count() >= 1)
         for (secret in listOf(acces, i.id, premier.substringAfter('='), "0".repeat(64))) assertFalse(secret in j)
         // Retirer le premier telephone ne coupe pas le second.
         val id = Coffre.sha256(premier.substringAfter('=').toByteArray()).hex().take(16)
@@ -917,7 +920,7 @@ class ServeurTest {
         assertTrue(post(p, "/api/cadrage/avant", "100,200,500").startsWith("HTTP/1.1 401")); assertTrue(post(p, "/api/cadrage/avant", "600,0,500", auth).startsWith("HTTP/1.1 400"))
         assertTrue(post(p, "/api/cadrage/avant", "100,200,500", auth).startsWith("HTTP/1.1 200")); assertEquals(Cadrage(100, 200, 500), a.cadres[Face.AVANT])
         assertTrue(post(p, "/api/zones/avant", "01".repeat(96), auth).startsWith("HTTP/1.1 200"))
-        assertEquals("01".repeat(96), a.zones[Face.AVANT]!!.texte)
+        assertEquals(Zones.lire("01".repeat(96))!!.texte, a.zones[Face.AVANT]!!.texte)
         for (t in listOf("", "4", "0,5", "5,7", "61,5", "-5,5", "5,5,5", "a,b"))
             assertTrue(t, post(p, "/api/durees", t, auth).startsWith("HTTP/1.1 400"))
         assertTrue(post(p, "/api/durees", "10,30", auth).startsWith("HTTP/1.1 200"))
