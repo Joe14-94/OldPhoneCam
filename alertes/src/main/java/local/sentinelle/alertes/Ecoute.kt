@@ -77,6 +77,8 @@ class Ecoute : Service() {
         @Volatile var joignable: Boolean? = null
         /** Surveillance active ou non ; null si on ne le sait pas. */
         @Volatile var arme: Boolean? = null
+        /** Etat que la camera vient de confirmer : jusqu'a cet instant, une reponse partie avant ne le remplace pas. */
+        @Volatile var certainJusqua = 0L
         /** Batterie et cable ; null pour une camera d'avant la version 0.24.1. */
         @Volatile var batterie: Int? = null
         @Volatile var secteur: Boolean? = null
@@ -142,7 +144,7 @@ class Ecoute : Service() {
                     joignable = true
                     debutPanne = 0
                     // Une camera d'avant la version 0.17.0 ne donne pas cette information.
-                    arme = if (j.has("arme")) j.getBoolean("arme") else null
+                    if (SystemClock.elapsedRealtime() >= certainJusqua) arme = if (j.has("arme")) j.getBoolean("arme") else null
                     batterie = if (j.has("batterie")) j.getInt("batterie") else null
                     secteur = if (j.has("secteur")) j.getBoolean("secteur") else null
                     montrerEtat()
@@ -355,6 +357,8 @@ class Ecoute : Service() {
             val r = Reglages(c, id); val s = suivis[id]
             return Parc.Etat(r.nom, s?.joignable, s?.arme, Route.de(c, id).parTor, r.refuse, s?.batterie, s?.secteur)
         }
+        /** La camera a accepte la demande faite depuis l'accueil. */
+        fun confirmer(id: String, actif: Boolean) { suivis[id]?.let { it.certainJusqua = SystemClock.elapsedRealtime() + 5_000; it.arme = actif } }
         /** La camera rend la main au bout de 50 secondes au plus. */
         private const val ATTENTE_MAX = 90_000L
         fun lancer(c: Context, tout: Boolean = false) { c.startForegroundService(Intent(c, Ecoute::class.java).putExtra(TOUT, tout)) }

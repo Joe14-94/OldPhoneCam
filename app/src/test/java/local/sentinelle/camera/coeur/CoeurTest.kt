@@ -662,6 +662,8 @@ class ServeurTest {
         override fun trier(tri: Tri) { this.tri = tri }
         val voiles = java.util.concurrent.ConcurrentHashMap<Face, Voile>()
         override fun masquer(face: Face, v: Voile) { voiles[face] = v }
+        val cadres = java.util.concurrent.ConcurrentHashMap<Face, Cadrage>()
+        override fun cadrer(face: Face, c: Cadrage) { cadres[face] = c }
         override fun delimiter(face: Face, zones: Zones) { this.zones[face] = zones }
         override fun etatJson() = """{"version":"demo","arme":$arme,"disponibles":["arriere","zoom","avant"],"choisis":[${faces.joinToString(",") { "\"${it.code}\"" }}],"detectionSon":"${ecoute.detection.code}","sonVideo":${ecoute.son},"etatMicro":"actif","fond":-50,"pointe":-44,"seuil":-32,"dernierBruit":0,"avant":${durees.avant},"apres":${durees.apres},"coin":"${coin.code}","tri":"${tri.code}","vision":"${vision.code}","secteur":true,"cameras":[${faces.joinToString(",") { """{"face":"${it.code}","etat":"simulation","rotation":$angle,"zones":"${(zones[it] ?: Zones.TOUT).texte}","voile":"${(voiles[it] ?: Voile.AUCUN).texte}"}""" }}],"batterie":55,"temperature":29,"libre_go":48}"""
         override fun choisir(faces: List<Face>) { this.faces = faces }
@@ -911,6 +913,8 @@ class ServeurTest {
         assertTrue(post(p, "/api/zones/avant", "0".repeat(192), auth).startsWith("HTTP/1.1 400"))
         assertTrue(post(p, "/api/voile/avant", "2".repeat(192), auth).startsWith("HTTP/1.1 400")); assertTrue(post(p, "/api/voile/avant", "0".repeat(192)).startsWith("HTTP/1.1 401"))
         assertTrue(post(p, "/api/voile/avant", "1" + "0".repeat(191), auth).startsWith("HTTP/1.1 200")); assertEquals('1', a.voiles[Face.AVANT]!!.texte[0])
+        assertTrue(post(p, "/api/cadrage/avant", "100,200,500").startsWith("HTTP/1.1 401")); assertTrue(post(p, "/api/cadrage/avant", "600,0,500", auth).startsWith("HTTP/1.1 400"))
+        assertTrue(post(p, "/api/cadrage/avant", "100,200,500", auth).startsWith("HTTP/1.1 200")); assertEquals(Cadrage(100, 200, 500), a.cadres[Face.AVANT])
         assertTrue(post(p, "/api/zones/avant", "01".repeat(96), auth).startsWith("HTTP/1.1 200"))
         assertEquals("01".repeat(96), a.zones[Face.AVANT]!!.texte)
         for (t in listOf("", "4", "0,5", "5,7", "61,5", "-5,5", "5,5,5", "a,b"))

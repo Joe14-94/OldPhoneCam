@@ -27,14 +27,14 @@ class VoileTest {
         for (actif in listOf(Taille(4032, 3024), Taille(4000, 2250))) {
             val r = Repere(actif, Taille(640, 480), Taille(1280, 720), l, h)
             for (c in 0 until 192) {
-                val m = voile(c).video(r, l, h); val x = c % 16 * 40; val y = c / 16 * 40
+                val m = voile(c).video(r); val x = c % 16 * 40; val y = c / 16 * 40
                 for ((a, b) in listOf(x to y, x + 39 to y, x to y + 39, x + 39 to y + 39)) {
                     val p = r.brute(Cadre(a, b, 1, 1)); if (p.x < 0 || p.y < 0 || p.x + p.l > 1 || p.y + p.h > 1) continue
                     assertTrue("$actif $c $a $b", m.any { it.x <= p.x && it.y <= p.y && it.x + it.l >= p.x + p.l && it.y + it.h >= p.y + p.h })
                 }
             }
             // Tout masquer ne laisse aucun bord visible.
-            val t = Voile.lire("1".repeat(192))!!.video(r, l, h)
+            val t = Voile.lire("1".repeat(192))!!.video(r)
             assertEquals(0f, t.minOf { it.x }, 0f); assertEquals(1f, t.maxOf { it.x + it.l }, 0.0001f); assertEquals(0f, t.minOf { it.y }, 0f); assertEquals(1f, t.maxOf { it.y + it.h }, 0.0001f)
         }
     }

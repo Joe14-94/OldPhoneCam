@@ -100,12 +100,12 @@ class Ecran : Activity() {
 
         page.carte("Surveillance")
         if (reglages.arme) {
-            page.pastille("● Surveillance armée", Page.Ton.BON)
-            page.texte("Un mouvement est filmé, enregistré et signalé. Pour désarmer, utilisez OldPhoneCam Alertes : la phrase secrète ou un téléphone reconnu est nécessaire.")
+            page.pastille("● Surveillance activée", Page.Ton.BON)
+            page.texte("Un mouvement est filmé, enregistré et signalé. Pour désactiver la surveillance, utilisez OldPhoneCam Alertes : la phrase secrète ou un téléphone reconnu est nécessaire.")
         } else {
-            page.pastille("● Surveillance désarmée : rien n'est filmé", Page.Ton.ALERTE)
-            page.texte("Placez ce téléphone face à la zone à surveiller, puis armez la surveillance.")
-            page.principal("Armer la surveillance") { b ->
+            page.pastille("● Surveillance désactivée : rien n'est filmé", Page.Ton.ALERTE)
+            page.texte("Placez ce téléphone face à la zone à surveiller, puis activez la surveillance.")
+            page.principal("Activer la surveillance") { b ->
                 val v = Veille.enCours
                 if (v == null) b.text = "Démarrage en cours, touchez de nouveau" else { v.armer(true); afficher() }
             }

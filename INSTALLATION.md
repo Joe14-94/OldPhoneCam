@@ -22,7 +22,7 @@ Une batterie gardée à 100 % jour et nuit, surtout au chaud, s'use vite, peut g
 2. Sur la caméra, touchez « Afficher le QR code » et saisissez la phrase secrète.
 3. Sur votre téléphone, connectez-vous de préférence au même Wi-Fi que la caméra et **coupez votre VPN** : certains bloquent la liaison directe. Vous le réactiverez ensuite.
 4. Scannez le code dans les dix minutes avec OldPhoneCam Alertes. Si la caméra ne répond pas sur le Wi-Fi, la liaison passe par Tor, ce qui peut prendre quelques minutes. Ne photographiez jamais ce code : tant qu'il est valable, il donne accès à la caméra, même à distance.
-5. **Touchez « Armer la surveillance » sur l'accueil d'OldPhoneCam ou d'Alertes. Après l'installation, la caméra est désarmée et ne filme pas.** L'état reste affiché sur les deux accueils.
+5. **Touchez « Activer la surveillance » sur l'accueil d'OldPhoneCam ou d'Alertes. Après l'installation, la surveillance est désactivée et rien n'est filmé.** L'état reste affiché sur les deux accueils.
 
 Pour suivre plusieurs téléphones qui filment, touchez « Relier une autre caméra » dans Alertes et recommencez avec chacun (8 au plus). Donnez-leur un nom dans « Réglages de cette caméra ».
 

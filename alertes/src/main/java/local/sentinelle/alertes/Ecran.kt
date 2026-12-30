@@ -110,12 +110,20 @@ class Ecran : Activity() {
 
     private fun liaisonAvec(id: String) = Liaison(Route.de(this, id).adresse(), Reglages(this, id).empreinte)
 
-    private fun armer(b: Button, id: String) {
+    /** Une surveillance coupee par erreur ne previendrait plus de rien : la demande est confirmee. */
+    private fun desarmer(b: Button, id: String) {
+        AlertDialog.Builder(this).setTitle("Désactiver « ${Reglages(this, id).nom} » ?")
+            .setMessage("Cette caméra ne filmera plus et n'enverra plus d'alerte de mouvement ou de bruit, jusqu'à ce que vous la réactiviez.")
+            .setPositiveButton("Désactiver") { _, _ -> armer(b, id, false) }.setNegativeButton("Annuler", null).show()
+    }
+
+    private fun armer(b: Button, id: String, actif: Boolean) {
         val jeton = Reglages(this, id).acces()?.first ?: return voir("direct", id)
         b.isEnabled = false
         thread {
-            val fait = try { liaisonAvec(id).armer(jeton) } catch (_: Exception) { false }
-            runOnUiThread { b.isEnabled = true; if (!fait && !isDestroyed) voir("direct", id) }
+            val fait = try { liaisonAvec(id).armer(jeton, actif) } catch (_: Exception) { false }
+            if (fait) Ecoute.confirmer(id, actif)
+            runOnUiThread { b.isEnabled = true; if (fait) montrerTableau(); if (!fait && !isDestroyed) voir("direct", id) }
         }
     }
 
@@ -427,7 +435,7 @@ class Ecran : Activity() {
     }
 
     /** Une ligne du tableau de bord. */
-    private class Rang(val id: String, val etat: TextView, val batterie: TextView, val armer: Button, val version: TextView, val bouton: Button)
+    private class Rang(val id: String, val etat: TextView, val batterie: TextView, val armer: Button, val desarmer: Button, val version: TextView, val bouton: Button)
     private class Bandeau(val carte: View, val titre: TextView, val barre: android.widget.ProgressBar, val detail: TextView, val fermer: Button)
     private class Tableau(val bandeau: Bandeau, val rangs: List<Rang>, val alertes: Button, val toutes: Button, val chercher: Button, val avis: TextView, val synthese: TextView)
     private var tableau: Tableau? = null
@@ -450,9 +458,10 @@ class Ecran : Activity() {
             page.carte(Reglages(this, id).nom)
             val etat = page.pastille("", Page.Ton.NEUTRE)
             val batterie = page.texte("")
-            val armer = page.principal("Armer la surveillance") { armer(it, id) }
+            val armer = page.principal("Activer la surveillance") { armer(it, id, true) }
             page.paire("Direct", { voir("direct", id) }, "Vidéos", { voir("videos", id) })
-            Rang(id, etat, batterie, armer, page.texte("Lecture de la version…"), page.second("Mettre à jour cette caméra") { mettreAJour(listOf(id)) })
+            val desarmer = page.second("Désactiver la surveillance") { desarmer(it, id) }
+            Rang(id, etat, batterie, armer, desarmer, page.texte("Lecture de la version…"), page.second("Mettre à jour cette caméra") { mettreAJour(listOf(id)) })
         }
         autorisations()
         page.carte("Versions")
@@ -518,6 +527,7 @@ class Ecran : Activity() {
             }
             if (r.version.text.toString() != ligne) r.version.text = ligne
             r.armer.visibility = if (e.arme == false && e.joignable == true) View.VISIBLE else View.GONE
+            r.desarmer.visibility = if (e.arme == true && e.joignable == true) View.VISIBLE else View.GONE
             montrer(r.bouton, r.id in retard)
         }
         val nouvelle = listOfNotNull(Publication.connue(this)?.nom, chezUneCamera()?.value?.nom).reduceOrNull { a, b -> if (Versions.plusRecente(b, a)) b else a }

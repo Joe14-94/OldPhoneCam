@@ -49,6 +49,8 @@ import kotlin.math.abs
 import local.sentinelle.camera.coeur.Adaptation
 import local.sentinelle.camera.coeur.Alertes
 import local.sentinelle.camera.coeur.Cadre
+import local.sentinelle.camera.coeur.Cadrage
+import local.sentinelle.camera.coeur.Fraction
 import local.sentinelle.camera.coeur.Capteur
 import local.sentinelle.camera.coeur.Carre
 import local.sentinelle.camera.coeur.Cause
@@ -217,14 +219,29 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private var delaiReprise = 5_000L
 
     @Volatile var zones = Zones.TOUT
-        set(v) { field = v; surveillees = v.sans(voile) }
+        set(v) { field = v; h.post(delimiter) }
     /** Parties de l'image jamais montrees ni enregistrees. La camera est rouverte : aucune image d'avant le masque ne reste en memoire. */
     @Volatile var voile = Voile.AUCUN
         set(v) {
             if (v.texte == field.texte) return
-            field = v; surveillees = zones.sans(v)
-            h.post { if (voulu) { finirClip(); fermer(OUVERTURE); regard.oublier(); h.removeCallbacks(reouvrir); h.postDelayed(reouvrir, 300) } }
+            field = v; h.post(delimiter); h.post(relancer)
         }
+    /** Partie de la vue a filmer. Prend effet a la reouverture de la camera, en meme temps que les masques qui lui correspondent. */
+    @Volatile var cadrage = Cadrage.ENTIER
+        set(v) { if (v != field) { field = v; h.post(relancer) } }
+    /** Cadrage de la camera ouverte. Change seulement sur le fil « camera », pendant qu'elle est fermee. */
+    @Volatile var enPlace = Cadrage.ENTIER; private set
+    /** Part de l'image analysee que la video montre : « largeur,hauteur ». */
+    @Volatile var visible = "1,1"; private set
+    /** Cadre demande au capteur ; null : vue entiere, ou cadrage fait par l'application. */
+    private var region: Rect? = null
+    /** Le capteur n'a pas suivi le cadre demande : l'application s'en charge. */
+    private var capteurRefuse = false
+    /** Faux tant que la camera n'a pas confirme son cadre : aucune image n'est alors montree, analysee ni enregistree. */
+    @Volatile private var confirme = true
+    private var essais = 0
+    private val delimiter = Runnable { surveillees = zones.sans(voile, enPlace) }
+    private val relancer = Runnable { if (voulu) { finirClip(); fermer(OUVERTURE); regard.oublier(); h.removeCallbacks(reouvrir); h.postDelayed(reouvrir, 300) } }
     @Volatile private var surveillees = Zones.TOUT
     @Volatile var durees = Durees.DEFAUT
     @Volatile var coin = Coin.DEFAUT
@@ -352,9 +369,33 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             val infos = gestion.getCameraCharacteristics(id)
             capteur = infos.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             taille = tailleVideo(infos)
-            val vue = Adaptation.vue(tailles(infos, ImageFormat.YUV_420_888)) ?: Taille(L_VUE, H_VUE)
-            repere = infos.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { Repere(Taille(it.width(), it.height()), vue, taille, L_VUE, H_VUE) }
-            preparerCodec()
+            var vue = Adaptation.vue(tailles(infos, ImageFormat.YUV_420_888)) ?: Taille(L_VUE, H_VUE)
+            val actif = infos.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { Taille(it.width(), it.height()) }
+            repere = actif?.let { Repere(it, vue, taille, L_VUE, H_VUE) }
+            var source = taille; var fenetre = Fraction(0f, 0f, 1f, 1f)
+            region = null; confirme = true; essais = 0; enPlace = Cadrage.ENTIER
+            val c = cadrage; val r = repere
+            if (!c.entier && actif != null && r != null) {
+                val libre = infos.get(CameraCharacteristics.SCALER_CROPPING_TYPE) == CameraCharacteristics.SCALER_CROPPING_TYPE_FREEFORM
+                val zoom = infos.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f
+                val f = c.capteur(r.vueL, r.vueH)
+                val x = (f.x * actif.l).toInt(); val y = (f.y * actif.h).toInt(); val l = (f.l * actif.l).toInt(); val h = (f.h * actif.h).toInt()
+                // Certains telephones ne zooment qu'au centre.
+                val centre = Cadrage.conforme(Cadre(x, y, l, h), Cadre((actif.l - l) / 2, (actif.h - h) / 2, l, h))
+                if ((libre || centre) && !capteurRefuse && zoom * c.part >= 1) {
+                    region = Rect(x, y, x + l, y + h); confirme = false; enPlace = c
+                } else {
+                    val s = Cadrage.source(actif, tailles(infos, null), 1920)
+                    val v = Cadrage.source(actif, tailles(infos, ImageFormat.YUV_420_888), (L_VUE / c.part).toInt())
+                    if (s != null && v != null) {
+                        source = s; vue = v; fenetre = r.fenetre(c); enPlace = c
+                        repere = Repere(actif, v, taille, L_VUE, H_VUE)
+                    }
+                }
+            }
+            visible = repere?.visible?.let { String.format(Locale.ROOT, "%.3f,%.3f", it.first, it.second) } ?: "1,1"
+            delimiter.run()
+            preparerCodec(source, fenetre)
             lecteur = ImageReader.newInstance(vue.l, vue.h, ImageFormat.YUV_420_888, 3).apply {
                 setOnImageAvailableListener({ r -> r.acquireLatestImage()?.use(::analyser) }, h)
             }
@@ -375,6 +416,16 @@ class Camera(private val contexte: Context, private val face: Face, private val 
 
     private val mesures = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, q: CaptureRequest, r: TotalCaptureResult) {
+            if (s !== session) return
+            region?.let { v ->
+                val o = r.get(CaptureResult.SCALER_CROP_REGION)
+                val bon = o != null && Cadrage.conforme(Cadre(v.left, v.top, v.width(), v.height()), Cadre(o.left, o.top, o.width(), o.height()))
+                if (bon) { if (!confirme) { confirme = true; Log.i(TAG, "Camera ${face.code} : cadre $o confirme") } }
+                else if (confirme || ++essais > 20) {
+                    Log.w(TAG, "Camera ${face.code} : cadre $v demande, $o obtenu ; l'application cadre elle-meme")
+                    confirme = false; capteurRefuse = true; relancer.run(); return
+                }
+            }
             if (r.frameNumber % 15 != 0L) return
             val iso = r.get(CaptureResult.SENSOR_SENSITIVITY); val pose = r.get(CaptureResult.SENSOR_EXPOSURE_TIME)
             val gain = (r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100f
@@ -397,10 +448,11 @@ class Camera(private val contexte: Context, private val face: Face, private val 
                             val r = c.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                                 cibles.forEach(::addTarget)
                                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, plage)
+                                region?.let { set(CaptureRequest.SCALER_CROP_REGION, it) }
                             }.build()
                             s.setRepeatingRequest(r, mesures, h)
-                            etat = if (incrustation != null) "camera active" else "camera active, sans date dans l'image"
-                            Log.i(TAG, "Camera ${face.code} active, $plage images/s")
+                            etat = if (cadrage != enPlace) "camera active, cadrage impossible" else if (incrustation != null) "camera active" else "camera active, sans date dans l'image"
+                            Log.i(TAG, "Camera ${face.code} active, $plage images/s, cadrage ${enPlace.texte}${if (enPlace.entier) "" else if (region != null) " par le capteur" else " par l'application"}")
                         } catch (e: Exception) { panne(e.javaClass.simpleName) }
                     }
                     override fun onConfigureFailed(s: CameraCaptureSession) { if (appareil === c) panne("configuration refusee") }
@@ -408,7 +460,8 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         } catch (e: Exception) { panne(e.javaClass.simpleName) }
     }
 
-    private fun preparerCodec() {
+    /** [source] : taille des images demandees a la camera ; [fenetre] : partie a en garder. */
+    private fun preparerCodec(source: Taille, fenetre: Fraction) {
         val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, taille.l, taille.h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, Adaptation.debit(taille, contexte.getSystemService(ActivityManager::class.java).largeMemoryClass))
@@ -438,10 +491,10 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         surface = s
         c.start()
         // Mieux vaut filmer sans la date que ne pas filmer.
-        val masques = if (voile.vide) emptyList() else voile.video(repere ?: Repere(Taille(L_VUE, H_VUE), Taille(L_VUE, H_VUE), taille, L_VUE, H_VUE), L_VUE, H_VUE)
-        incrustation = try { Incrustation(s, taille.l, taille.h, { coin }, rotation, masques) { h.post { if (codec === c) panne("horodatage") } } }
+        val masques = if (voile.vide) emptyList() else voile.video(repere ?: Repere(Taille(L_VUE, H_VUE), Taille(L_VUE, H_VUE), taille, L_VUE, H_VUE), enPlace)
+        incrustation = try { Incrustation(s, taille.l, taille.h, { coin }, rotation, masques, source, fenetre, { confirme }) { h.post { if (codec === c) panne("horodatage") } } }
             // Sans dessin, le masque manquerait dans la video : mieux vaut alors une panne signalee.
-            catch (e: Exception) { if (!voile.vide) throw e; Log.e(TAG, "Date non inscrite dans l'image", e); null }
+            catch (e: Exception) { if (!voile.vide || !enPlace.entier) throw e; Log.e(TAG, "Date non inscrite dans l'image", e); null }
     }
 
     /** Selon le telephone, les images sont datees avec ou sans le temps de veille. Rend l'ecart avec System.nanoTime(). */
@@ -487,6 +540,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     private fun analyser(image: Image) {
         val t = SystemClock.elapsedRealtime()
         derniereImage = t
+        if (!confirme) return
         // Entre deux analyses, seuls les feux qui se deplacent la nuit sont suivis.
         val complete = t - derniereAnalyse >= 200
         if (!complete && !(nuit.active && phares.presse(image.timestamp / 1_000_000) && t - dernierSuivi >= 90)) return
@@ -792,7 +846,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
 
     private fun versNv21(i: Image): ByteArray {
         val (y, u, v) = i.planes.map { Adaptation.Plan(it.buffer, it.rowStride, it.pixelStride) }
-        return Adaptation.nv21(Taille(i.width, i.height), y, u, v, L_VUE, H_VUE).also { voile.poser(it, L_VUE, H_VUE) }
+        return Adaptation.nv21(Taille(i.width, i.height), y, u, v, L_VUE, H_VUE, if (region == null) enPlace else Cadrage.ENTIER).also { voile.poser(it, L_VUE, H_VUE, enPlace) }
     }
 
     companion object {

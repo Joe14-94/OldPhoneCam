@@ -22,6 +22,7 @@ import android.view.Surface
 import local.sentinelle.camera.coeur.Coin
 import local.sentinelle.camera.coeur.Fraction
 import local.sentinelle.camera.coeur.Horodatage
+import local.sentinelle.camera.coeur.Taille
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.text.SimpleDateFormat
@@ -32,7 +33,8 @@ import java.util.concurrent.TimeUnit
 
 /** Recoit les images de la camera, y inscrit la date et l'heure, puis les donne a l'encodeur. Son propre fil evite tout blocage mutuel. */
 class Incrustation(private val sortie: Surface, private val l: Int, private val h: Int, private val coin: () -> Coin,
-                   private val angle: () -> Int, private val masques: List<Fraction>, private val panne: () -> Unit) {
+                   private val angle: () -> Int, private val masques: List<Fraction>, private val source: Taille, private val fenetre: Fraction,
+                   private val visible: () -> Boolean, private val panne: () -> Unit) {
     private val fil = HandlerThread("incrustation").apply { start() }
     private val main = Handler(fil.looper)
     private var ecran: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -45,6 +47,8 @@ class Incrustation(private val sortie: Surface, private val l: Int, private val 
     private var lieuMilieu = 0
     private var lieuPas = 0
     private val sommetsMasques by lazy { masques.map { tampon(floatArrayOf(2 * it.x - 1, 1 - 2 * it.y, 2 * (it.x + it.l) - 1, 1 - 2 * it.y, 2 * it.x - 1, 1 - 2 * (it.y + it.h), 2 * (it.x + it.l) - 1, 1 - 2 * (it.y + it.h))) } }
+    /** Partie de l'image recue a garder : tout, ou le cadre choisi si le telephone ne sait pas cadrer lui-meme. */
+    private val decoupe = tampon(floatArrayOf(fenetre.x, fenetre.y, fenetre.x + fenetre.l, fenetre.y, fenetre.x, fenetre.y + fenetre.h, fenetre.x + fenetre.l, fenetre.y + fenetre.h))
     private val textures = IntArray(2)
     private var ferme = false
 
@@ -95,7 +99,7 @@ class Incrustation(private val sortie: Surface, private val l: Int, private val 
         }
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, dessin, 0)
         texture = SurfaceTexture(textures[0]).apply {
-            setDefaultBufferSize(l, h)
+            setDefaultBufferSize(source.l, source.h)
             setOnFrameAvailableListener({ if (!ferme) try { image(it) } catch (e: Exception) { ferme = true; panne() } }, main)
         }
         entree = Surface(texture)
@@ -122,12 +126,14 @@ class Incrustation(private val sortie: Surface, private val l: Int, private val 
 
     private fun image(t: SurfaceTexture) {
         t.updateTexImage()
+        // Cadre pas encore confirme par la camera : les masques pourraient etre a cote.
+        if (!visible()) return
         // La rotation demandee par la camera est ignoree expres : comme avant, c'est le fichier MP4 qui la porte.
-        dessiner(programmeImage, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textures[0], PLEIN)
+        dessiner(programmeImage, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textures[0], PLEIN, decoupe)
         masques.forEachIndexed { i, m ->
             GLES20.glUseProgram(programmeMasque)
-            GLES20.glUniform2f(lieuMilieu, m.x + m.l / 2, m.y + m.h / 2)
-            GLES20.glUniform2f(lieuPas, m.l / 4, m.h / 4)
+            GLES20.glUniform2f(lieuMilieu, fenetre.x + (m.x + m.l / 2) * fenetre.l, fenetre.y + (m.y + m.h / 2) * fenetre.h)
+            GLES20.glUniform2f(lieuPas, m.l * fenetre.l / 4, m.h * fenetre.h / 4)
             dessiner(programmeMasque, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textures[0], sommetsMasques[i])
         }
         val s = System.currentTimeMillis() / 1000
@@ -146,14 +152,14 @@ class Incrustation(private val sortie: Surface, private val l: Int, private val 
         check(EGL14.eglSwapBuffers(ecran, cible)) { "encodeur ferme" }
     }
 
-    private fun dessiner(programme: Int, type: Int, texture: Int, sommets: java.nio.FloatBuffer) {
+    private fun dessiner(programme: Int, type: Int, texture: Int, sommets: java.nio.FloatBuffer, points: java.nio.FloatBuffer = COORDONNEES) {
         GLES20.glViewport(0, 0, l, h)
         GLES20.glUseProgram(programme)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(type, texture)
         GLES20.glEnableVertexAttribArray(0); GLES20.glEnableVertexAttribArray(1)
         GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, sommets)
-        GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 0, COORDONNEES)
+        GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 0, points)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 

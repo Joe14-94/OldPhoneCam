@@ -1,5 +1,20 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.26.0
+
+Le cadrage et le zoom demandent une caméra en 0.26.0.
+
+### Améliorations
+
+- **Cadrage de la caméra :** bouton « Cadrer » sous le direct, pour ne filmer qu'une partie de la vue, jusqu'à 4 fois plus près. Ce qui est hors cadre n'est ni filmé ni surveillé. Les masques et les zones suivent le cadre.
+- **Zoom à l'écran :** écartez deux doigts sur le direct, une vidéo ou une photo pour l'agrandir, puis faites-la glisser. L'enregistrement ne change pas.
+- **Désactiver depuis l'accueil :** Alertes a un bouton pour couper la surveillance de chaque caméra, après confirmation.
+- **Vocabulaire :** la surveillance est maintenant « activée » ou « désactivée », au lieu d'« armée » ou « désarmée ».
+
+### Corrections
+
+- **Surveillance activée ou désactivée :** l'accueil d'Alertes pouvait montrer l'ancien état pendant 50 secondes.
+
 ## 0.25.0
 
 Le direct en vidéo demande une caméra en 0.25.0. Le suivi des mises à jour demande Alertes en 0.25.0.

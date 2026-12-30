@@ -56,8 +56,8 @@ data class Recu(val heure: Long, val type: String, val objet: String, val sorte:
             Alertes.STOCKAGE -> "Une vidéo n'a pas pu être enregistrée"
             Alertes.PLACE -> "La caméra n'a presque plus de place"
             Alertes.CHALEUR -> "La caméra chauffe trop : mettez-la à l'ombre"
-            Alertes.ARME -> "Surveillance armée"
-            Alertes.DESARME -> "Surveillance désarmée"
+            Alertes.ARME -> "Surveillance activée"
+            Alertes.DESARME -> "Surveillance désactivée"
             else -> null
         }
     }

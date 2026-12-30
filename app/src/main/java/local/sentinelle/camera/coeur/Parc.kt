@@ -29,7 +29,7 @@ object Parc {
             e.refuse -> "● Plus reliée à ce téléphone" to false
             e.joignable == false -> "● Injoignable" to false
             e.joignable == null -> "● Connexion…" to null
-            e.arme == false -> "● Désarmée, $voie" to false
+            e.arme == false -> "● Désactivée, $voie" to false
             e.arme == null -> "● Connectée $voie" to true
             else -> "● Surveillance active, $voie" to true
         }
@@ -47,7 +47,7 @@ object Parc {
         val e = l.singleOrNull()
         if (e != null) return when {
             e.refuse -> "Ce téléphone n'est plus relié à la caméra"
-            e.joignable == true -> (if (e.parTor) "Liaison active par Tor" else "Liaison active") + if (e.arme == false) ", surveillance désarmée" else ""
+            e.joignable == true -> (if (e.parTor) "Liaison active par Tor" else "Liaison active") + if (e.arme == false) ", surveillance désactivée" else ""
             e.joignable == false -> if (enLigne) "Caméra injoignable, nouvel essai…" else "Ce téléphone est hors ligne"
             else -> "Connexion à la caméra…"
         }
@@ -59,7 +59,7 @@ object Parc {
         dire(absentes, "injoignable")
         dire(l.filter { it.refuse }, "plus reliée")
         dire(l.filter { it.joignable == null && !it.refuse }, "connexion…")
-        dire(l.filter { it.joignable == true && it.arme == false }, "désarmée")
+        dire(l.filter { it.joignable == true && it.arme == false }, "désactivée")
         return if (t.isEmpty()) "${l.size} caméras reliées" else t.joinToString(". ")
     }
 }

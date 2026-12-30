@@ -80,6 +80,8 @@ interface Appareil {
     fun message(nom: String): Boolean
     fun masquer(face: Face, v: Voile)
     fun delimiter(face: Face, zones: Zones)
+    /** Choisit la partie filmee par cette camera. */
+    fun cadrer(face: Face, c: Cadrage)
     fun alertesEmbarquee(): Paquet?
     /** Adresse du service cache, ou null si Tor n'est pas disponible. */
     fun adresseTor(): String?
@@ -294,6 +296,8 @@ class Serveur(
                 "/api/coin" -> appareil.horodater(Coin.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/voile/arriere", "/api/voile/zoom", "/api/voile/avant" -> appareil.masquer(
                     Face.entries.first { it.code == r.chemin.substringAfterLast('/') }, Voile.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
+                "/api/cadrage/arriere", "/api/cadrage/zoom", "/api/cadrage/avant" -> appareil.cadrer(
+                    faceDe(r.chemin), Cadrage.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/zones/arriere", "/api/zones/zoom", "/api/zones/avant" -> appareil.delimiter(
                     faceDe(r.chemin),
                     Zones.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))

@@ -55,10 +55,11 @@ object Adaptation {
     class Plan(val octets: ByteBuffer, val ligne: Int, val pas: Int)
 
     /** Image Android vers NV21, a la taille [l] x [h]. Une autre taille est recadree au centre puis reduite, sans deformation. */
-    fun nv21(t: Taille, y: Plan, u: Plan, v: Plan, l: Int, h: Int): ByteArray {
+    fun nv21(t: Taille, y: Plan, u: Plan, v: Plan, l: Int, h: Int, cadrage: Cadrage = Cadrage.ENTIER): ByteArray {
         val s = ByteArray(l * h * 3 / 2)
-        val c = centre(t, l, h)
-        val direct = t.l == l && t.h == h && y.pas == 1
+        val e = centre(t, l, h)
+        val c = if (cadrage.entier) e else Cadre(e.x + e.l * cadrage.x / 1000 and -2, e.y + e.h * cadrage.y / 1000 and -2, e.l * cadrage.cote / 1000 and -2, e.h * cadrage.cote / 1000 and -2)
+        val direct = cadrage.entier && t.l == l && t.h == h && y.pas == 1
         for (r in 0 until h) {
             if (direct) { y.octets.position(r * y.ligne); y.octets.get(s, r * l, l); continue }
             val ligne = (c.y + r * c.h / h) * y.ligne

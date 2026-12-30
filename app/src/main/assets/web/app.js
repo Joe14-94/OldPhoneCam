@@ -257,13 +257,131 @@ function creerVue(face) {
   son.setAttribute('aria-label', `Écouter le son en direct, caméra ${NOMS[face].toLowerCase()}`);
   son.addEventListener('click', () => ecouterDirect(f, son.getAttribute('aria-pressed') !== 'true'));
   info.className = 'liaison'; info.setAttribute('role', 'status'); info.hidden = true;
-  plan.append(i, v); d.append(plan, info); barre.append(son, b, z, q); l.append(t, barre); f.append(d, l); $('vues').append(f);
+  const cadrer = document.createElement('button'), verre = document.createElement('div');
+  cadrer.className = 'lien'; cadrer.textContent = 'Cadrer';
+  cadrer.setAttribute('aria-label', `Choisir la partie filmée, caméra ${NOMS[face].toLowerCase()}`);
+  cadrer.addEventListener('click', () => modifierCadrage(f, face));
+  verre.className = 'verre'; d.tabIndex = 0; d.setAttribute('role', 'group');
+  d.setAttribute('aria-label', `Image de la caméra ${NOMS[face].toLowerCase()}. Touches plus, moins et flèches pour agrandir et déplacer.`);
+  plan.append(i, v); verre.append(plan); d.append(verre, info); barre.append(son, b, cadrer, z, q);
+  loupes.set(f, pincer(d, verre, { double: true })); l.append(t, barre); f.append(d, l); $('vues').append(f);
   return f;
+}
+
+const loupes = new WeakMap();
+
+/**
+ * Agrandit [cible] dans [boite] : deux doigts, double appui, molette avec Ctrl, touches + − et flèches. Ne change que l'affichage.
+ * Position en fractions de la boîte : elle reste juste si la boîte change de taille.
+ */
+function pincer(boite, cible, { double = false, bouton = true, change = () => {} } = {}) {
+  const e = { z: 1, x: 0, y: 0, max: 6, bouge: 0 };
+  let doigts = null, souris = null, dernierAppui = null;
+  const reduire = document.createElement('button');
+  reduire.type = 'button'; reduire.className = 'reduire'; reduire.hidden = true; boite.append(reduire);
+  boite.classList.add('pincable'); cible.style.transformOrigin = '0 0';
+  const placer = (z, x, y) => {
+    const avant = e.z > 1;
+    e.z = Math.min(e.max, Math.max(1, z)); if (e.z < 1.02) e.z = 1;
+    e.x = Math.min(0, Math.max(1 - e.z, x)); e.y = Math.min(0, Math.max(1 - e.z, y));
+    cible.style.transform = e.z === 1 ? '' : `translate(${e.x * 100}%, ${e.y * 100}%) scale(${e.z})`;
+    boite.classList.toggle('agrandi', e.z > 1);
+    const t = e.z.toFixed(1).replace('.', ',');
+    reduire.hidden = !bouton || e.z === 1; reduire.textContent = `×${t} ✕`; reduire.setAttribute('aria-label', `Agrandi ${t} fois, revenir à l'image entière`);
+    change(e, avant);
+  };
+  /** Le point (px, py) de la boîte reste sous le doigt. */
+  const autour = (z, px, py) => { const n = Math.min(e.max, Math.max(1, z)), k = n / e.z; placer(n, px - (px - e.x) * k, py - (py - e.y) * k); };
+  const point = (cx, cy) => { const r = boite.getBoundingClientRect(); return [(cx - r.left) / r.width, (cy - r.top) / r.height]; };
+  const lire = t => {
+    const [a, b] = [t[0], t[1] || t[0]];
+    return { n: Math.min(2, t.length), p: point((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2), d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+  };
+  const debut = ev => { if (ev.type === 'touchstart' && ev.touches.length === 1) e.bouge = 0; doigts = ev.touches.length ? lire(ev.touches) : null; };
+  boite.addEventListener('touchstart', ev => { if (ev.touches.length > 1 && ev.cancelable) ev.preventDefault(); debut(ev); }, { passive: false });
+  boite.addEventListener('touchmove', ev => {
+    if (!doigts || (ev.touches.length < 2 && e.z === 1 && !e.libre)) return;
+    if (ev.cancelable) ev.preventDefault();
+    const n = lire(ev.touches);
+    if (n.n === doigts.n) {
+      const dx = n.p[0] - doigts.p[0], dy = n.p[1] - doigts.p[1];
+      e.bouge += Math.hypot(dx, dy) + (n.n > 1 ? 1 : 0);
+      placer(e.z, e.x + dx, e.y + dy);
+      if (n.n > 1 && doigts.d > 10) autour(e.z * n.d / doigts.d, n.p[0], n.p[1]);
+    }
+    doigts = n;
+  }, { passive: false });
+  for (const n of ['touchend', 'touchcancel']) boite.addEventListener(n, debut);
+  boite.addEventListener('wheel', ev => {
+    if (!ev.ctrlKey && e.z === 1) return;
+    ev.preventDefault(); autour(e.z * Math.exp(-ev.deltaY / 300), ...point(ev.clientX, ev.clientY));
+  }, { passive: false });
+  boite.addEventListener('mousedown', ev => { e.bouge = 0; if (e.z > 1 && !ev.target.closest('button')) { souris = point(ev.clientX, ev.clientY); ev.preventDefault(); } });
+  addEventListener('mousemove', ev => {
+    if (!souris) return;
+    const p = point(ev.clientX, ev.clientY);
+    e.bouge += Math.hypot(p[0] - souris[0], p[1] - souris[1]); placer(e.z, e.x + p[0] - souris[0], e.y + p[1] - souris[1]); souris = p;
+  });
+  addEventListener('mouseup', () => { souris = null; });
+  boite.addEventListener('keydown', ev => {
+    if (ev.target !== boite) return;
+    const pas = { ArrowLeft: [.1, 0], ArrowRight: [-.1, 0], ArrowUp: [0, .1], ArrowDown: [0, -.1] }[ev.key];
+    if (ev.key === '+' || ev.key === '=') autour(e.z * 1.25, .5, .5);
+    else if (ev.key === '-') autour(e.z / 1.25, .5, .5);
+    else if (pas && e.z > 1) placer(e.z, e.x + pas[0], e.y + pas[1]);
+    else return;
+    ev.preventDefault();
+  });
+  if (double) boite.addEventListener('click', ev => {
+    if (ev.target.closest('button') || e.bouge > 0.02) { dernierAppui = null; return; }
+    if (dernierAppui && ev.timeStamp - dernierAppui.timeStamp < 350 && Math.hypot(ev.clientX - dernierAppui.clientX, ev.clientY - dernierAppui.clientY) < 40) {
+      dernierAppui = null; if (e.z > 1) placer(1, 0, 0); else autour(2.5, ...point(ev.clientX, ev.clientY));
+    } else dernierAppui = ev;
+  });
+  reduire.addEventListener('click', ev => { ev.stopPropagation(); placer(1, 0, 0); });
+  return Object.assign(e, { autour, point, entier: () => placer(1, 0, 0) });
+}
+
+/** Rectangle [x, y, l, h] de l'écran, en fractions, ramené au repère du capteur. */
+const versCapteur = ([x, y, l, h], angle) => angle === 90 ? [y, 1 - x - l, h, l] : angle === 180 ? [1 - x - l, 1 - y - h, l, h] : angle === 270 ? [1 - y - h, x, h, l] : [x, y, l, h];
+
+/** Choix de la partie filmée : ce qui reste visible à l'écran devient toute l'image de la caméra. */
+function modifierCadrage(f, face) {
+  if (f.querySelector('.outils')) return;
+  arreterDirect(f);
+  const angle = +f.dataset.rotation, [cx, cy, cote] = f.dataset.cadrage.split(',').map(Number), [vl, vh] = f.dataset.visible.split(',').map(Number);
+  const legende = f.querySelector('figcaption'), d = f.querySelector('.cadre'), loupe = loupes.get(f);
+  const bandes = document.createElement('div'), outils = document.createElement('div'), aide = document.createElement('p'), actions = document.createElement('div');
+  loupe.entier(); loupe.max = cote / 250;
+  const [l, h] = angle % 180 ? [vh, vl] : [vl, vh];
+  bandes.className = 'bandes'; bandes.style.left = (1 - l) * 50 + '%'; bandes.style.top = (1 - h) * 50 + '%'; bandes.style.width = l * 100 + '%'; bandes.style.height = h * 100 + '%';
+  aide.className = 'aide';
+  aide.textContent = 'Écartez deux doigts, puis déplacez l\'image : la partie claire sera filmée. Ce qui est hors cadre ne sera ni filmé ni surveillé. Les masques restent sur les mêmes lieux.'
+    + (cote < 1000 ? ' Pour élargir, revenez d\'abord à la vue entière.' : '');
+  const bouton = (texte, classe, action, nom) => { const b = document.createElement('button'); b.textContent = texte; b.className = classe; if (nom) b.setAttribute('aria-label', nom); b.addEventListener('click', action); actions.append(b); return b; };
+  const finir = () => { bandes.remove(); outils.remove(); legende.hidden = false; loupe.entier(); loupe.max = 6; };
+  const envoyer = async t => {
+    const r = await appel('/api/cadrage/' + face, t);
+    if (r.ok) { finir(); montrerEtat(await r.json()); } else aide.textContent = 'Cadrage non enregistré.';
+  };
+  bouton('Filmer ce cadre', '', () => {
+    if (loupe.z === 1) { aide.textContent = 'Agrandissez d\'abord l\'image, avec deux doigts ou le bouton +.'; return; }
+    const k = 1 / loupe.z, [x, y] = versCapteur([-loupe.x * k, -loupe.y * k, k, k], angle);
+    const c = Math.min(1000, Math.max(250, Math.round(cote * k))), borne = v => Math.min(1000 - c, Math.max(0, Math.round(v)));
+    envoyer(`${borne(cx + x * cote)},${borne(cy + y * cote)},${c}`);
+  });
+  bouton('+', 'second', () => loupe.autour(loupe.z * 1.25, .5, .5), 'Agrandir');
+  bouton('−', 'second', () => loupe.autour(loupe.z / 1.25, .5, .5), 'Réduire');
+  if (cote < 1000) bouton('Vue entière', 'second', () => envoyer('0,0,1000'));
+  bouton('Annuler', 'second', finir);
+  actions.className = 'actions'; outils.className = 'outils'; outils.append(aide, actions);
+  d.append(bandes); legende.hidden = true; f.append(outils);
 }
 
 /** Quadrillage posé sur l'image et tourné avec elle : les cases restent dans le repère du capteur. */
 function modifierZones(f, face, masque = false) {
-  if (f.querySelector('.grille')) return;
+  if (f.querySelector('.outils')) return;
+  loupes.get(f).entier();
   // Les cases sont placées sur la photo, plus haute que la vidéo.
   arreterDirect(f);
   const COL = 16, LIG = 12, legende = f.querySelector('figcaption');
@@ -278,8 +396,13 @@ function modifierZones(f, face, masque = false) {
     return c;
   });
   grille.append(...cases);
+  // Les cases couvrent toujours la vue entière : celles hors du cadre filmé débordent de l'image et ne se touchent pas.
+  const [cx, cy, cote] = f.dataset.cadrage.split(',').map(Number), libres = cases.map((_, n) => dansCadre(n, f.dataset.cadrage));
+  grille.style.left = -cx / cote * 100 + '%'; grille.style.top = -cy / cote * 100 + '%'; grille.style.right = grille.style.bottom = 'auto';
+  grille.style.width = grille.style.height = 1000 / cote * 100 + '%';
+  cases.forEach((c, n) => { c.disabled = !libres[n]; c.tabIndex = n === libres.indexOf(true) ? 0 : -1; });
   const active = c => c.getAttribute('aria-pressed') === 'true';
-  const regler = (c, v) => { c.setAttribute('aria-pressed', v); valider.disabled = !masque && !cases.some(active); };
+  const regler = (c, v) => { c.setAttribute('aria-pressed', v); valider.disabled = !masque && !cases.some((x, n) => libres[n] && active(x)); };
   let peindre = null, dernier = null;
   grille.addEventListener('pointerdown', e => {
     const c = e.target.closest('.grille button'); if (!c) return;
@@ -291,7 +414,7 @@ function modifierZones(f, face, masque = false) {
     const dx = e.clientX - dernier.clientX, dy = e.clientY - dernier.clientY, pas = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 6));
     for (let i = 1; i <= pas; i++) {
       const c = document.elementFromPoint(dernier.clientX + dx * i / pas, dernier.clientY + dy * i / pas);
-      if (c && c.parentElement === grille) regler(c, peindre);
+      if (c && c.parentElement === grille && !c.disabled) regler(c, peindre);
     }
     dernier = e;
   });
@@ -303,7 +426,7 @@ function modifierZones(f, face, masque = false) {
     if (!pas) return;
     e.preventDefault();
     const m = n + pas;
-    if (m < 0 || m >= COL * LIG || (Math.abs(pas) === 1 && Math.floor(m / COL) !== Math.floor(n / COL))) return;
+    if (m < 0 || m >= COL * LIG || !libres[m] || (Math.abs(pas) === 1 && Math.floor(m / COL) !== Math.floor(n / COL))) return;
     cases[n].tabIndex = -1; cases[m].tabIndex = 0; cases[m].focus();
   });
   const bouton = (texte, classe, action) => { const b = document.createElement('button'); b.textContent = texte; b.className = classe; b.addEventListener('click', action); actions.append(b); return b; };
@@ -314,11 +437,17 @@ function modifierZones(f, face, masque = false) {
     const r = await appel((masque ? '/api/voile/' : '/api/zones/') + face, cases.map(c => active(c) ? '1' : '0').join(''));
     if (r.ok) { finir(); montrerEtat(await r.json()); } else $('message').textContent = masque ? 'Masque non enregistré.' : 'Zones non enregistrées.';
   });
-  bouton('Tout', 'second', () => cases.forEach(c => regler(c, true)));
-  bouton('Aucune', 'second', () => cases.forEach(c => regler(c, false)));
+  bouton('Tout', 'second', () => cases.forEach((c, n) => { if (libres[n]) regler(c, true); }));
+  bouton('Aucune', 'second', () => cases.forEach((c, n) => { if (libres[n]) regler(c, false); }));
   bouton('Annuler', 'second', finir);
   actions.className = 'actions'; outils.className = 'outils'; outils.append(aide, actions);
   f.querySelector('.plan').append(grille); legende.hidden = true; f.append(outils);
+}
+
+/** Vrai si la case [n] du quadrillage touche la partie filmée. */
+function dansCadre(n, cadrage) {
+  const [x, y, c] = cadrage.split(',').map(Number), l = 1000 / 16, h = 1000 / 12, a = n % 16 * l, b = Math.floor(n / 16) * h;
+  return a < x + c - 0.5 && a + l > x + 0.5 && b < y + c - 0.5 && b + h > y + 0.5;
 }
 
 async function commander(chemin) { const r = await appel(chemin, ''); if (r.ok) montrerEtat(await r.json()); }
@@ -332,7 +461,7 @@ function montrerEtat(s) {
     c.disabled = (!c.checked && (absent || s.choisis.length >= 2)) || (c.checked && s.choisis.length === 1);
     c.parentElement.title = absent ? 'Non disponible sur ce téléphone' : '';
   }
-  $('armer').textContent = s.arme ? 'Désarmer' : 'Armer la surveillance'; $('armer').className = s.arme ? 'second' : '';
+  $('armer').textContent = s.arme ? 'Désactiver' : 'Activer la surveillance'; $('armer').className = s.arme ? 'second' : '';
   $('armer').dataset.action = s.arme ? '/api/desarmer' : '/api/armer';
   $('detecterSon').checked = s.detectionSon !== 'coupe';
   $('sonVideo').checked = s.sonVideo;
@@ -358,7 +487,7 @@ $('texteVideos').textContent = `${k.clips} · ${go(k.octets)} sur ${go(k.octetsM
   $('texteArchives').textContent = `${k.archives} · ${go(k.octetsArchives)} sur ${go(k.archivesMax)}`;
   $('placeVideos').max = k.octetsMax; $('placeVideos').value = k.octets; $('placeArchives').max = k.archivesMax; $('placeArchives').value = k.octetsArchives;
   $('regleRotation').textContent = `Les vidéos s'effacent après ${k.jours} jours. Si la place manque, celles sans personne ni véhicule partent d'abord, de la plus ancienne à la plus récente. Les archives ne s'effacent jamais.`;
-  $('pastille').textContent = s.arme ? 'Armée' : 'Désarmée'; $('pastille').className = s.arme ? 'active' : '';
+  $('pastille').textContent = s.arme ? 'Activée' : 'Désactivée'; $('pastille').className = s.arme ? 'active' : '';
   $('vide').hidden = s.arme;
   const faces = s.arme ? s.cameras : [];
   for (const f of [...$('vues').children]) if (!faces.some(c => c.face === f.dataset.face)) { arreterDirect(f); f.remove(); }
@@ -366,11 +495,14 @@ $('texteVideos').textContent = `${k.clips} · ${go(k.octets)} sur ${go(k.octetsM
     const f = [...$('vues').children].find(x => x.dataset.face === c.face) || creerVue(c.face);
     f.querySelector('.plan').className = 'plan r' + c.rotation;
     f.querySelector('.cadre').classList.toggle('vertical', c.rotation % 180 !== 0);
-    const part = Math.round([...c.zones].filter(x => x === '1').length / c.zones.length * 100);
-    f.querySelector('span').textContent = NOMS[c.face] + (c.etat === 'camera active' ? '' : ` : ${c.etat}`) + (part < 100 ? ` · zones ${part} %` : '') + ((c.voile || '').includes('1') ? ' · masque' : '');
+    const cadrage = c.cadrage || '0,0,1000', cote = +cadrage.split(',')[2], vues = [...c.zones].filter((_, n) => dansCadre(n, cadrage));
+    const part = Math.round(vues.filter(x => x === '1').length / vues.length * 100);
+    f.querySelector('span').textContent = NOMS[c.face] + (c.etat === 'camera active' ? '' : ` : ${c.etat}`) + (cote < 1000 ? ` · cadrée ×${(1000 / cote).toFixed(1).replace('.', ',')}` : '') + (part === 0 ? ' · rien de surveillé dans ce cadre' : part < 100 ? ` · zones ${part} %` : '') + ((c.voile || '').includes('1') ? ' · masque' : '');
     const son = f.querySelector('.son');
     son.hidden = !s.sonVideo || s.etatMicro !== 'actif' || !window.MediaSource;
     if (son.hidden && son.getAttribute('aria-pressed') === 'true') ecouterDirect(f, false);
+    if (c.voulu && c.voulu !== cadrage && c.etat === 'ouverture') f.querySelector('span').textContent = NOMS[c.face] + ' : cadrage en cours…';
+    f.dataset.cadrage = cadrage; f.dataset.visible = (c.visible || [1, 1]).join(','); f.dataset.rotation = c.rotation;
     f.dataset.zones = c.zones; f.dataset.voile = c.voile || '0'.repeat(192);
   }
   $('enregistrer').disabled = !s.arme;
@@ -496,7 +628,7 @@ async function suivreDirect(f) {
 async function boucleDirect() {
   while (ouvert) {
     const visible = !document.hidden && !$('page-direct').hidden;
-    for (const f of $('vues').children) if (!visible) arreterDirect(f); else if (!f.querySelector('.grille')) suivreDirect(f);
+    for (const f of $('vues').children) if (!visible) arreterDirect(f); else if (!f.querySelector('.outils')) suivreDirect(f);
     if (visible) await Promise.all([...$('vues').children].filter(f => !f.classList.contains('film')).map(async f => {
       try {
         const r = await appel('/api/image/' + f.dataset.face);
@@ -825,10 +957,10 @@ function retour() {
     .then(ok => { if (ok) window.Telechargement.quitter(); });
   return true;
 }
-function zoomer(actif, x = 50, y = 50) {
-  $('photo').style.transformOrigin = `${x}% ${y}%`;
-  $('photo').classList.toggle('zoom', actif); $('zoomer').setAttribute('aria-pressed', actif); $('zoomer').textContent = actif ? 'Réduire' : 'Agrandir';
-}
+const loupePhoto = pincer($('loupe'), $('photo'), { bouton: false, change: e => {
+  $('zoomer').setAttribute('aria-pressed', e.z > 1); $('zoomer').textContent = e.z > 1 ? 'Réduire' : 'Agrandir';
+} });
+function zoomer(actif, x = .5, y = .5) { loupePhoto.entier(); if (actif) loupePhoto.autour(2.5, x, y); }
 async function agrandir(c, garder) {
   vue = c; zoomer(false);
   $('lirePhoto').disabled = $('chargerPhoto').disabled = false;
@@ -907,10 +1039,9 @@ $('grande').addEventListener('close', () => {
 $('fermerPhoto').addEventListener('click', () => $('grande').close());
 $('lirePhoto').addEventListener('click', () => { const id = vue.id; $('grande').close(); lire(id, $('lirePhoto')); });
 $('chargerPhoto').addEventListener('click', () => { const id = vue.id; $('grande').close(); telecharger(id, $('chargerPhoto')); });
-$('zoomer').addEventListener('click', () => zoomer(!$('photo').classList.contains('zoom')));
+$('zoomer').addEventListener('click', () => zoomer(loupePhoto.z === 1));
 $('photo').addEventListener('click', e => {
-  const r = $('photo').getBoundingClientRect();
-  zoomer(!$('photo').classList.contains('zoom'), (e.clientX - r.left) / r.width * 100, (e.clientY - r.top) / r.height * 100);
+  if (loupePhoto.bouge <= 0.02) zoomer(loupePhoto.z === 1, ...loupePhoto.point(e.clientX, e.clientY));
 });
 
 /** Miniatures : chargées quand leur ligne approche de l'écran, trois à la fois, puis gardées en mémoire vive jusqu'à la fermeture. */
@@ -970,6 +1101,13 @@ async function dechiffrer(id, tampon) {
   return crypto.subtle.decrypt({ name: 'AES-GCM', iv: o.slice(6 + n, 18 + n), additionalData: new TextEncoder().encode('VSC1' + id) }, aes, o.slice(18 + n));
 }
 
+/** Vidéo agrandie : ses commandes déborderaient de l'écran. Un appui arrête ou relance alors la lecture. */
+const loupeVideo = pincer($('cadreVideo'), $('scene'), { change: (e, avant) => { if ((e.z > 1) !== avant) $('lecteur').controls = e.z === 1 && $('attenteVideo').hidden; } });
+$('lecteur').addEventListener('click', () => {
+  const v = $('lecteur');
+  if (loupeVideo.z > 1 && loupeVideo.bouge <= 0.02) { if (v.paused) v.play().catch(() => {}); else v.pause(); }
+});
+
 /** Change à chaque ouverture et fermeture : une lecture remplacée s'arrête, même s'il s'agit de la même vidéo. */
 let tourLecture = 0;
 function fermerLecteur() {
@@ -977,7 +1115,7 @@ function fermerLecteur() {
   $('lecteur').pause(); $('lecteur').removeAttribute('src'); $('visionneuse').hidden = true;
   if (urlClip) URL.revokeObjectURL(urlClip);
   urlClip = null; idLu = ''; montrerTraces(null);
-  $('attenteVideo').hidden = true; $('demarrer').hidden = true;
+  $('attenteVideo').hidden = true; $('demarrer').hidden = true; loupeVideo.entier();
 }
 
 /** Positions détectées : dessinées par-dessus la vidéo, jamais dedans. « g » : toute l'image a changé. */
@@ -1288,7 +1426,7 @@ async function lire(id, bouton) {
       if (t) $('avanceVideo').value = n / t * 100;
     };
     const pret = () => {
-      $('attenteVideo').hidden = true; $('lecteur').controls = true; bouton.disabled = false;
+      $('attenteVideo').hidden = true; $('lecteur').controls = loupeVideo.z === 1; bouton.disabled = false;
       chargerTraces(id);
       // Après une longue attente, Android peut refuser le départ automatique.
       $('lecteur').play().catch(e => { if (e.name === 'NotAllowedError' && tour === tourLecture && $('lecteur').paused) $('demarrer').hidden = false; });

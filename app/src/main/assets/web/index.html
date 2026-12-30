@@ -40,7 +40,7 @@
       <div id="vues"></div>
       <div id="vide" class="carte creux" hidden>
         <svg class="icone"><use href="#i-direct"/></svg>
-        <p>La caméra est coupée.<br>Armez la surveillance pour voir l'image.</p>
+        <p>La caméra est coupée.<br>Activez la surveillance pour voir l'image.</p>
       </div>
       <section class="carte" aria-labelledby="t-surveillance">
         <h2 id="t-surveillance">Surveillance</h2>
@@ -66,8 +66,10 @@
     <div class="onglet" id="page-videos" hidden>
       <section id="visionneuse" aria-label="Lecture de la vidéo" hidden>
         <div id="cadreVideo" tabindex="-1" role="group" aria-label="Lecteur vidéo">
-          <video id="lecteur" controls controlslist="nodownload" playsinline preload="auto"></video>
-          <div id="reperes" aria-hidden="true"></div>
+          <div id="scene">
+            <video id="lecteur" controls controlslist="nodownload" playsinline preload="auto"></video>
+            <div id="reperes" aria-hidden="true"></div>
+          </div>
           <div id="attenteVideo" hidden><p id="texteAttente"></p><progress id="avanceVideo" max="100" aria-label="Chargement de la vidéo"></progress></div>
           <button id="demarrer" hidden>▶ Lire</button>
           <button id="sortirPlein">Quitter le plein écran</button>

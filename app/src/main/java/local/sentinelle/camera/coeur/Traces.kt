@@ -20,13 +20,19 @@ data class Fraction(val x: Float, val y: Float, val l: Float, val h: Float) {
 class Repere(actif: Taille, source: Taille, video: Taille, private val l: Int, private val h: Int) {
     private val kx: Float
     private val ky: Float
+    /** Part du capteur visible dans l'image analysee, puis dans la video. */
+    val vueL: Float
+    val vueH: Float
+    val videoL: Float
+    val videoH: Float
 
     init {
         val c = Adaptation.centre(source, l, h)
         val (sl, sh) = champ(actif, source)
         val (vl, vh) = champ(actif, video)
-        kx = sl * c.l / source.l / vl
-        ky = sh * c.h / source.h / vh
+        vueL = sl * c.l / source.l; vueH = sh * c.h / source.h
+        videoL = vl; videoH = vh
+        kx = vueL / vl; ky = vueH / vh
     }
 
     /** Place dans la video, sans la limiter a ses bords. */
@@ -34,6 +40,19 @@ class Repere(actif: Taille, source: Taille, video: Taille, private val l: Int, p
         fun place(p: Int, total: Int, k: Float) = 0.5f + (p.toFloat() / total - 0.5f) * k
         val x = place(c.x, l, kx); val y = place(c.y, h, ky)
         return Fraction(x, y, place(c.x + c.l, l, kx) - x, place(c.y + c.h, h, ky) - y)
+    }
+
+    /** Meme calcul, en fractions de l'image analysee. */
+    fun placer(f: Fraction): Fraction = Fraction(0.5f + (f.x - 0.5f) * kx, 0.5f + (f.y - 0.5f) * ky, f.l * kx, f.h * ky)
+
+    /** Partie de l'image analysee que la video montre, au plus. */
+    val visible get() = minOf(1f, 1 / kx) to minOf(1f, 1 / ky)
+
+    /** Partie d'une image du capteur entier, aux proportions du capteur, a garder pour obtenir la video de [cadrage]. */
+    fun fenetre(cadrage: Cadrage): Fraction {
+        val c = cadrage.capteur(vueL, vueH)
+        val l = c.l * videoL; val h = c.h * videoH
+        return Fraction(c.x + (c.l - l) / 2, c.y + (c.h - h) / 2, l, h)
     }
 
     /** Null si l'objet est hors du champ de la video. */

@@ -243,8 +243,8 @@ class Liaison(private val adresse: String, private val empreinte: String?) {
         return true
     }
 
-    /** Vrai si la camera a accepte d'armer la surveillance. */
-    fun armer(jeton: String) = appeler("/api/armer", "", mapOf("Cookie" to "sentinelle=$jeton")).code == 200
+    /** Vrai si la camera a accepte d'activer ou de couper la surveillance. */
+    fun armer(jeton: String, actif: Boolean) = appeler(if (actif) "/api/armer" else "/api/desarmer", "", mapOf("Cookie" to "sentinelle=$jeton")).code == 200
 
     /** La camera oublie ce telephone : session, alertes et cle Tor. */
     fun revoquer(jeton: String) =

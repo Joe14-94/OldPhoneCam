@@ -47,6 +47,7 @@ import local.sentinelle.camera.coeur.Serveur
 import local.sentinelle.camera.coeur.Sessions
 import local.sentinelle.camera.coeur.Tri
 import local.sentinelle.camera.coeur.Vision
+import local.sentinelle.camera.coeur.Cadrage
 import local.sentinelle.camera.coeur.Voile
 import local.sentinelle.camera.coeur.Zones
 import local.sentinelle.camera.coeur.depuisHex
@@ -129,7 +130,7 @@ class Veille : Service(), Appareil {
         wifi = getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "sentinelle:wifi").apply { acquire() }
         cameras = Face.entries.associateWith { face ->
-            Camera(this, face, { angle(face) }, micro, alertes, reconnaissance, chaleur) { id -> clips.Enregistrement(id, coffre) }.also { it.zones = reglages.zones(face); it.voile = reglages.voile(face); it.durees = reglages.durees; it.coin = reglages.coin; it.tri = reglages.tri; it.vision = reglages.vision }
+            Camera(this, face, { angle(face) }, micro, alertes, reconnaissance, chaleur) { id -> clips.Enregistrement(id, coffre) }.also { it.zones = reglages.zones(face); it.voile = reglages.voile(face); it.cadrage = reglages.cadrage(face); it.durees = reglages.durees; it.coin = reglages.coin; it.tri = reglages.tri; it.vision = reglages.vision }
         }
         Log.i(TAG, "Capteurs disponibles : ${disponibles.joinToString { it.code }}")
         appliquer()
@@ -291,8 +292,10 @@ class Veille : Service(), Appareil {
     override val alimentation get() = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)).let { (it?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1) to secteur(it) }
 
     override fun armer(actif: Boolean) {
-        if (reglages.arme != actif) alertes.ajouter(if (actif) Alertes.ARME else Alertes.DESARME)
+        val change = reglages.arme != actif
+        // D'abord l'etat : l'alerte reveille aussitot les telephones, qui le lisent.
         reglages.arme = actif
+        if (change) alertes.ajouter(if (actif) Alertes.ARME else Alertes.DESARME)
         appliquer()
     }
 
@@ -307,6 +310,7 @@ class Veille : Service(), Appareil {
     override fun voir(v: Vision) { reglages.vision = v; cameras.values.forEach { it.vision = v } }
     override fun trier(tri: Tri) { reglages.tri = tri; cameras.values.forEach { it.tri = tri } }
     override fun masquer(face: Face, v: Voile) { reglages.masquer(face, v); cameras[face]?.voile = v }
+    override fun cadrer(face: Face, c: Cadrage) { reglages.cadrer(face, c); cameras[face]?.cadrage = c }
     override fun delimiter(face: Face, zones: Zones) { reglages.delimiter(face, zones); cameras[face]?.zones = zones }
     /** Copie hors de l'application : Android ne lit la version que dans un vrai fichier. */
     private val embarquee by lazy {
@@ -334,7 +338,7 @@ class Veille : Service(), Appareil {
         val niveau = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val temp = (b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10
         val vues = reglages.faces.joinToString(",") {
-            """{"face":"${it.code}","etat":"${etatDe(it)}","rotation":${angle(it)},"zones":"${reglages.zones(it).texte}","voile":"${reglages.voile(it).texte}"}"""
+            """{"face":"${it.code}","etat":"${etatDe(it)}","rotation":${angle(it)},"zones":"${reglages.zones(it).texte}","voile":"${reglages.voile(it).texte}","cadrage":"${cameras[it]?.enPlace?.texte ?: "0,0,1000"}","voulu":"${reglages.cadrage(it).texte}","visible":[${cameras[it]?.visible ?: "1,1"}]}"""
         }
         return """{"version":"${Installation.nom(this)}","arme":${reglages.arme},"disponibles":[${disponibles.joinToString(",") { "\"${it.code}\"" }}],"choisis":[${reglages.faces.joinToString(",") { "\"${it.code}\"" }}],"detectionSon":"${reglages.ecoute.detection.code}","sonVideo":${reglages.ecoute.son},"etatMicro":"${micro.etat}","fond":${micro.fond.toInt()},"pointe":${micro.pointe.toInt()},"seuil":${DetecteurSon.seuil(micro.fond, reglages.ecoute.detection.marge ?: 0f).toInt()},"dernierBruit":${micro.dernierBruit},"avant":${reglages.durees.avant},"apres":${reglages.durees.apres},"coin":"${reglages.coin.code}","tri":"${reglages.tri.code}","vision":"${reglages.vision.code}","secteur":${secteur(b)},"reconnaissance":${!reconnaissance.enPanne},"cameras":[$vues],"batterie":$niveau,"temperature":$temp,"chaleur":${chaleur.palier},"libre_go":${filesDir.usableSpace / 1_000_000_000}}"""
     }
@@ -343,7 +347,7 @@ class Veille : Service(), Appareil {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("veille", "Surveillance", NotificationManager.IMPORTANCE_LOW))
         return Notification.Builder(this, "veille").setSmallIcon(R.drawable.icone)
-            .setContentTitle(if (reglages.arme) "Surveillance armée" else "Surveillance désarmée : rien n'est filmé").setOngoing(true)
+            .setContentTitle(if (reglages.arme) "Surveillance activée" else "Surveillance désactivée : rien n'est filmé").setOngoing(true)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, Ecran::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
     }
 

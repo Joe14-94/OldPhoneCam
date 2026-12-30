@@ -31,14 +31,14 @@ class ParcTest {
 
     @Test fun `le resume d'une seule camera garde les anciens textes`() {
         assertEquals("Liaison active", Parc.resume(listOf(e("A")), true))
-        assertEquals("Liaison active par Tor, surveillance désarmée", Parc.resume(listOf(e("A", arme = false, tor = true)), true))
+        assertEquals("Liaison active par Tor, surveillance désactivée", Parc.resume(listOf(e("A", arme = false, tor = true)), true))
         assertEquals("Caméra injoignable, nouvel essai…", Parc.resume(listOf(e("A", false)), true))
         assertEquals("Ce téléphone est hors ligne", Parc.resume(listOf(e("A", false)), false))
     }
 
     @Test fun `le resume de plusieurs cameras nomme celles qui ont un probleme`() {
         assertEquals("2 caméras reliées", Parc.resume(listOf(e("A"), e("B")), true))
-        assertEquals("B : injoignable. A : désarmée", Parc.resume(listOf(e("A", arme = false), e("B", false)), true))
+        assertEquals("B : injoignable. A : désactivée", Parc.resume(listOf(e("A", arme = false), e("B", false)), true))
         assertEquals("C : plus reliée. B : connexion…", Parc.resume(listOf(e("A"), e("B", null), e("C", refuse = true)), true))
         assertEquals("Ce téléphone est hors ligne", Parc.resume(listOf(e("A", false), e("B", false)), false))
     }
@@ -46,7 +46,7 @@ class ParcTest {
     @Test fun `le tableau de bord ne montre jamais active une camera absente ou desarmee`() {
         assertEquals("● Surveillance active, en Wi-Fi" to true, Parc.statut(e("A")))
         assertEquals("● Surveillance active, par Tor" to true, Parc.statut(e("A", tor = true)))
-        assertEquals("● Désarmée, en Wi-Fi" to false, Parc.statut(e("A", arme = false)))
+        assertEquals("● Désactivée, en Wi-Fi" to false, Parc.statut(e("A", arme = false)))
         assertEquals("● Injoignable" to false, Parc.statut(e("A", joignable = false)))
         assertEquals("● Connexion…" to null, Parc.statut(e("A", joignable = null)))
         assertEquals(false, Parc.statut(e("A", refuse = true)).second)

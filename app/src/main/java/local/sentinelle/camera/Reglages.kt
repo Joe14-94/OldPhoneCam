@@ -11,6 +11,7 @@ import local.sentinelle.camera.coeur.Face
 import local.sentinelle.camera.coeur.Souvenir
 import local.sentinelle.camera.coeur.Tri
 import local.sentinelle.camera.coeur.Vision
+import local.sentinelle.camera.coeur.Cadrage
 import local.sentinelle.camera.coeur.Voile
 import local.sentinelle.camera.coeur.Zones
 
@@ -66,6 +67,8 @@ class Reglages(contexte: Context) {
 
     fun zones(face: Face) = Zones.lire(p.getString("zones-${face.code}", null)) ?: Zones.TOUT
     fun voile(face: Face) = Voile.lire(p.getString("voile-${face.code}", null)) ?: Voile.AUCUN
+    fun cadrage(face: Face) = Cadrage.lire(p.getString("cadrage-${face.code}", null)) ?: Cadrage.ENTIER
+    fun cadrer(face: Face, c: Cadrage) { p.edit().putString("cadrage-${face.code}", c.texte).commit() }
     fun masquer(face: Face, v: Voile) { p.edit().putString("voile-${face.code}", v.texte).commit() }
     fun delimiter(face: Face, z: Zones) { p.edit().putString("zones-${face.code}", z.texte).apply() }
 

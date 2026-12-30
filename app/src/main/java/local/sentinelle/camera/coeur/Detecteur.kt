@@ -3,16 +3,19 @@ package local.sentinelle.camera.coeur
 import kotlin.math.abs
 
 /** Quadrillage choisi par l'utilisateur, dans le repere du capteur (avant rotation de l'image). */
-class Zones private constructor(val texte: String) {
-    /** Chaque case du quadrillage couvre 2 x 2 cases du detecteur. */
+class Zones private constructor(val texte: String, cadrage: Cadrage = Cadrage.ENTIER, voile: Voile = Voile.AUCUN) {
+    /** Cases du detecteur a surveiller dans la vue cadree. Sans cadrage, chaque case du quadrillage en couvre 2 x 2. */
     val cases = BooleanArray(Detecteur.COLONNES * Detecteur.LIGNES) {
-        val c = it % Detecteur.COLONNES * COLONNES / Detecteur.COLONNES
-        val l = it / Detecteur.COLONNES * LIGNES / Detecteur.LIGNES
-        texte[l * COLONNES + c] == '1'
+        val k = cadrage.part
+        val f = Fraction(cadrage.x / 1000f + it % Detecteur.COLONNES * k / Detecteur.COLONNES, cadrage.y / 1000f + it / Detecteur.COLONNES * k / Detecteur.LIGNES,
+            k / Detecteur.COLONNES, k / Detecteur.LIGNES)
+        val c = ((f.x + f.l / 2) * COLONNES).toInt().coerceIn(0, COLONNES - 1)
+        val l = ((f.y + f.h / 2) * LIGNES).toInt().coerceIn(0, LIGNES - 1)
+        texte[l * COLONNES + c] == '1' && !voile.touche(f)
     }
 
     /** Une case masquee n'est jamais surveillee : on ne detecte rien chez les voisins. */
-    fun sans(v: Voile): Zones = if (v.vide) this else Zones(String(CharArray(texte.length) { if (v.texte[it] == '1') '0' else texte[it] }))
+    fun sans(v: Voile, cadrage: Cadrage = Cadrage.ENTIER): Zones = if (v.vide && cadrage.entier) this else Zones(texte, cadrage, v)
 
     companion object {
         const val COLONNES = 16
