@@ -146,6 +146,7 @@ class Ecoute : Service() {
                     // Une camera d'avant la version 0.17.0 ne donne pas cette information.
                     if (SystemClock.elapsedRealtime() >= certainJusqua) arme = if (j.has("arme")) j.getBoolean("arme") else null
                     batterie = if (j.has("batterie")) j.getInt("batterie") else null
+                    j.optInt("android").let { if (it > 0 && it != r.android) r.android = it }
                     secteur = if (j.has("secteur")) j.getBoolean("secteur") else null
                     montrerEtat()
                     if (r.torAInscrire && SystemClock.elapsedRealtime() >= prochainTor) {

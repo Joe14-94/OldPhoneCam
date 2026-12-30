@@ -42,6 +42,19 @@ object Parc {
         return "$n %, " + (if (e.secteur) "branchée" else "débranchée") to (!e.secteur && n <= 20)
     }
 
+    /** Android 12 installe seul une mise a jour demandee par l'application elle-meme ; avant, il faut confirmer sur l'ecran. Null si on ne sait pas. */
+    fun confirme(android: Int?): Boolean? = android?.takeIf { it > 0 }?.let { it < 31 }
+
+    /** A dire avant de mettre a jour ces cameras : nom, puis niveau d'API. Vide si aucune n'a besoin de personne. */
+    fun avantMiseAJour(l: List<Pair<String, Int?>>): String {
+        val sures = l.filter { confirme(it.second) == true }.map { "« ${it.first} »" }
+        val inconnues = l.filter { confirme(it.second) == null }.map { "« ${it.first} »" }
+        return listOfNotNull(
+            if (sures.isEmpty()) null else if (l.size == 1) "Cette caméra a Android 11 : il faudra confirmer sur son écran." else "Il faudra confirmer sur l'écran de ${sures.joinToString()} (Android 11).",
+            if (inconnues.isEmpty()) null else if (l.size == 1) "Une confirmation peut être demandée sur son écran : cette caméra n'indique pas encore sa version d'Android."
+            else "Une confirmation peut être demandée sur l'écran de ${inconnues.joinToString()}, dont la version d'Android n'est pas encore connue.").joinToString(" ")
+    }
+
     /** Une ligne pour toutes les cameras. Ce qui ne va pas passe avant le reste. */
     fun resume(l: List<Etat>, enLigne: Boolean): String {
         val e = l.singleOrNull()

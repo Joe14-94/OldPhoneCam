@@ -58,4 +58,12 @@ class ParcTest {
         assertEquals("20 %, débranchée" to true, b(20, false)); assertEquals("5 %, branchée" to false, b(5, true))
         for (x in listOf(b(null, null), b(-1, true), b(55, null), b(55, true, false), b(55, true, null))) assertEquals(null, x)
     }
+
+    @Test fun `la confirmation n'est annoncee que pour les cameras concernees`() {
+        assertEquals("", Parc.avantMiseAJour(listOf("Mi 8" to 35))); assertEquals("", Parc.avantMiseAJour(listOf("Mi 8" to 35, "Nexus" to 31)))
+        assertEquals("Cette caméra a Android 11 : il faudra confirmer sur son écran.", Parc.avantMiseAJour(listOf("A" to 30)))
+        assertEquals("Il faudra confirmer sur l'écran de « B » (Android 11).", Parc.avantMiseAJour(listOf("A" to 35, "B" to 30)))
+        val t = Parc.avantMiseAJour(listOf("A" to null, "B" to 34)); assertTrue(t, "« A »" in t && "« B »" !in t && "Android 11" !in t)
+        assertEquals(listOf(true, false, null, null), listOf(30, 31, null, 0).map(Parc::confirme))
+    }
 }

@@ -638,6 +638,7 @@ class ServeurTest {
     class Faux(private val photo: ByteArray? = null, private val alertes: Alertes? = null) : Appareil {
         override val surveille get() = arme
         override val alimentation get() = 55 to true
+        override val apiAndroid get() = 35
         @Volatile var arme = true; @Volatile var angle = 0; @Volatile var faces = listOf(Face.ARRIERE)
         val zones = java.util.concurrent.ConcurrentHashMap<Face, Zones>()
         @Volatile var paquet: Paquet? = null
@@ -894,7 +895,7 @@ class ServeurTest {
         assertTrue(post(p, "/api/jumeler").startsWith("HTTP/1.1 401"))
         val jeton = post(p, "/api/jumeler", entete = "X-Sentinelle: 1\r\nCookie: $cookie").substringAfter("jeton\":\"").substringBefore('"')
         assertEquals(64, jeton.length)
-        assertTrue(brut(p, "GET /api/alertes/x/0 HTTP/1.1\r\nX-Alertes: $jeton\r\n\r\n").startsWith("HTTP/1.1 200"))
+        assertTrue(brut(p, "GET /api/alertes/x/0 HTTP/1.1\r\nX-Alertes: $jeton\r\n\r\n").let { it.startsWith("HTTP/1.1 200") && "\"android\":35" in it })
         assertTrue(brut(p, "GET /api/miniature/x/1 HTTP/1.1\r\nX-Alertes: $jeton\r\n\r\n").startsWith("HTTP/1.1 401"))
         val n = journal.ajouter(Alertes.MOUVEMENT) { "photo".toByteArray() }
         assertTrue(get(p, "/api/miniature/${journal.instance}/$n", cookie).endsWith("photo"))

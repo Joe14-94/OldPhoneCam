@@ -1,5 +1,11 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.26.1
+
+### Améliorations
+
+- **Mise à jour d'une caméra :** la confirmation à l'écran n'est annoncée que pour une caméra sous Android 11. La caméra doit indiquer sa version d'Android, donc être déjà en 0.26.1.
+
 ## 0.26.0
 
 Le cadrage et le zoom demandent une caméra en 0.26.0.

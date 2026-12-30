@@ -132,11 +132,14 @@ class Reglages(c: Context, val id: String) {
     val jeton: String get() = p.getString("jeton", "")!!
     val jumele: Boolean get() = jeton.isNotEmpty()
     fun jumeler(adresse: String, empreinte: String, jeton: String) {
-        p.edit().putString("adresse", adresse).putString("empreinte", empreinte).putString("jeton", jeton).remove("lu").remove("refuse").commit()
+        p.edit().putString("adresse", adresse).putString("empreinte", empreinte).putString("jeton", jeton).remove("lu").remove("refuse").remove("android").commit()
     }
     /** La camera ne reconnait plus ce telephone. Prevenir une fois suffit. */
     var refuse: Boolean get() = p.getBoolean("refuse", false); set(v) { p.edit().putBoolean("refuse", v).commit() }
     fun oublier() { p.edit().clear().commit() }
+
+    /** Niveau d'API d'Android donne par la camera. Null avant la version 0.26.1. */
+    var android: Int? get() = p.getInt("android", 0).takeIf { it > 0 }; set(v) { p.edit().putInt("android", v ?: 0).apply() }
 
     /** « instance/numero » de la derniere alerte affichee, ou null au premier contact. */
     var lu: String? get() = p.getString("lu", null); set(v) { p.edit().putString("lu", v).commit() }

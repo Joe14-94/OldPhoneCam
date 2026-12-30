@@ -60,6 +60,8 @@ interface Appareil {
     val surveille: Boolean
     /** Niveau de la batterie en pour cent, ou -1, et presence du cable. */
     val alimentation: Pair<Int, Boolean>
+    /** Niveau d'API d'Android. Donne seulement aux telephones relies. */
+    val apiAndroid: Int
     fun etatJson(): String
     fun image(face: Face): ByteArray?
     /** Video en direct pour un spectateur, ou null si cette camera ne filme pas. */
@@ -265,7 +267,7 @@ class Serveur(
             val morceaux = r.chemin.removePrefix("/api/alertes/").split('/')
             val depuis = morceaux.getOrNull(1)?.toLongOrNull()
             if (r.methode != "GET" || morceaux.size != 2 || depuis == null) return texte(404, "Introuvable")
-            return json(alertes.attendre(morceaux[0], depuis, ATTENTE_ALERTES).dropLast(1) + ""","arme":${appareil.surveille},"batterie":${appareil.alimentation.first},"secteur":${appareil.alimentation.second}}""")
+            return json(alertes.attendre(morceaux[0], depuis, ATTENTE_ALERTES).dropLast(1) + ""","arme":${appareil.surveille},"batterie":${appareil.alimentation.first},"secteur":${appareil.alimentation.second},"android":${appareil.apiAndroid}}""")
         }
         if (!sessions.valide(r.jeton)) {
             if (r.jeton != null) journal.noter(Journal.Acces.INCONNU, r.origine)

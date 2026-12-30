@@ -579,7 +579,7 @@ class Ecran : Activity() {
         val p = Publication.derniere(this) ?: return
         if (cameras.isEmpty()) return
         AlertDialog.Builder(this).setTitle(if (cameras.size > 1) "Mettre à jour ${cameras.size} caméras en ${p.nom} ?" else "Mettre à jour « ${Reglages(this, cameras[0]).nom} » en ${p.nom} ?")
-            .setMessage("La surveillance s'interrompt quelques instants. Les vidéos et les réglages sont conservés. Si la caméra a Android 11, il faudra confirmer sur son écran.")
+            .setMessage("La surveillance s'interrompt quelques instants. Les vidéos et les réglages sont conservés. ${Parc.avantMiseAJour(cameras.map { Reglages(this, it).let { r -> r.nom to r.android } })}".trim())
             .setPositiveButton("Mettre à jour") { _, _ ->
                 travailler("Étape 1 sur 3 : téléchargement de la version ${p.nom}") {
                     val apk = p.telecharger(Chantier.mesurer("Étape 1 sur 3 : téléchargement de la version ${p.nom}", p.taille.toLong()))
@@ -598,7 +598,11 @@ class Ecran : Activity() {
                         } catch (e: Exception) { bilans[id] = "échec, ${raison(e, "la liaison a été coupée. Réessayez.")}"; false }
                     }
                     for (id in envoyees) bilans[id] = if (attendre(id, p.nom)) "à jour, en version ${p.nom}."
-                        else "toujours pas revenue en version ${p.nom}. Si elle a Android 11, confirmez sur son écran. Sinon, attendez quelques minutes : sa version s'affiche plus bas."
+                        else "toujours pas revenue en version ${p.nom}. " + when (Parc.confirme(Reglages(this, id).android)) {
+                            true -> "Confirmez sur son écran."
+                            false -> "Attendez quelques minutes : sa version s'affiche plus bas."
+                            null -> "Regardez si son écran demande une confirmation, ou attendez quelques minutes : sa version s'affiche plus bas."
+                        }
                     val bon = bilans.values.count { it.startsWith("à jour") }
                     val suite = Versions.plusRecente(p.nom, Installation.nom(this)) && bon > 0
                     if (suite) Commun(this).suivie = true
@@ -617,7 +621,11 @@ class Ecran : Activity() {
             val passe = SystemClock.elapsedRealtime() - debut
             if (passe > ATTENTE_INSTALLATION) return false
             Chantier.etape("Étape 3 sur 3 : « ${Reglages(this, id).nom} » s'installe et redémarre",
-                "Depuis ${passe / 1000} s. " + if (passe < 25_000) "Cela prend souvent moins d'une minute." else "Si la caméra a Android 11, confirmez sur son écran. Par Tor, son retour peut prendre plusieurs minutes.")
+                "Depuis ${passe / 1000} s. " + when (Parc.confirme(Reglages(this, id).android)) {
+                    true -> "Confirmez sur l'écran de la caméra. "
+                    false -> if (passe < 25_000) "Cela prend souvent moins d'une minute. " else ""
+                    null -> if (passe < 25_000) "Cela prend souvent moins d'une minute. " else "Regardez si son écran demande une confirmation. "
+                } + if (passe < 25_000) "" else "Par Tor, son retour peut prendre plusieurs minutes.")
             val v = try { liaisonAvec(id).version() } catch (_: Exception) { null }
             if (v != null && !Versions.plusRecente(nom, v.nom)) return true
             Thread.sleep(3_000)
