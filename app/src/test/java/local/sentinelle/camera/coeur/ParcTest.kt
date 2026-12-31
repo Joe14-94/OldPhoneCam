@@ -26,7 +26,17 @@ class ParcTest {
         val t = "**Essai**\r\n\r\n## Améliorations\r\n\r\n- **Rapide :** voir [le guide](https://exemple.fr/a)\r\n- `deux`\r\n\r\n## Installer\n- autre\n### Corrections\n- trois\ntexte"
         assertEquals("Améliorations\n• Rapide : voir le guide\n• deux\n\nCorrections\n• trois", Versions.synthese(t))
         assertEquals("", Versions.synthese("## Améliorations\n\n## Nouveautés\n- x")); assertEquals("", Versions.synthese(""))
-        assertTrue(Versions.synthese("## Corrections\n" + "- ${"a".repeat(900)}\n".repeat(900)).length < 4_000)
+        assertTrue(Versions.synthese("## Corrections\n" + "- ${"a".repeat(900)}\n".repeat(900)).length < 6_000)
+        assertTrue(Versions.synthese("## Corrections\n" + "- a\n".repeat(15)).endsWith("• a\n… et 3 de plus"))
+    }
+
+    @Test fun `les nouveautes ne montrent que ce qui change depuis la version installee`() {
+        val j = "# Nouveautés\n\n## 0.31.0\n\n### Améliorations\n\n- futur\n\n## 0.30.0\n\n### Corrections\n\n- nuit\n\n## 0.29.0\n\n### Améliorations\n\n- journal\n\n## 0.28.0\n\n### Améliorations\n\n- vitre\n"
+        assertEquals("Corrections\n• nuit", Versions.nouveautes(j, "0.29.0", "0.30.0"))
+        assertEquals("Corrections\n• nuit\n\nAméliorations\n• journal", Versions.nouveautes(j, "0.28.0", "0.30.0"))
+        assertEquals("", Versions.nouveautes(j, "0.30.0", "0.30.0")); assertEquals("", Versions.nouveautes(j, "essai", "0.30.0"))
+        // Texte de la publication, si le journal est illisible.
+        assertEquals("Corrections\n• nuit", Versions.nouveautes("## 0.30.0\n**Essai**\n\n## Corrections\n\n- nuit\n\n## Installer\n- x", "0.29.0", "0.30.0"))
     }
 
     @Test fun `le resume d'une seule camera garde les anciens textes`() {

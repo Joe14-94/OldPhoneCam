@@ -23,6 +23,7 @@
     <queries><package android:name="local.sentinelle.camera" /></queries>
 
     <application
+        android:name=".Application"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/sauvegarde"
         android:icon="@mipmap/logo"

@@ -1,5 +1,22 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.30.1
+
+### Améliorations
+
+- **Mise au point :** un bouton sous le direct de chaque caméra mène au réglage. L'accueil d'Alertes a aussi un bouton « Ouvrir les réglages de la caméra ».
+- **Historique complet :** Alertes garde toutes les notifications qu'elle affiche, y compris celles qu'elle crée quand la caméra ne répond pas : caméra perdue, retour, accès refusé et mises à jour.
+- **Nouveautés :** avant une mise à jour, Alertes ne montre que ce qui change depuis la version installée.
+- **Retour d'une caméra :** Alertes réessaie plus souvent la liaison directe quand Tor ne répond pas.
+
+### Corrections
+
+- **Petite zone surveillée :** une zone d'une seule case ne pouvait jamais déclencher. Elle déclenche maintenant.
+- **Alerte et vidéo :** une personne reconnue après la fin d'une vidéo est rattachée à la vidéo où elle a été vue, et non à la suivante.
+- **Micro :** couper puis réactiver très vite la surveillance ne lance plus deux écoutes à la fois.
+- **Horloge du téléphone :** si elle recule, la vidéo la plus récente n'est plus effacée comme si elle était ancienne.
+- **Mises à jour simultanées :** la caméra n'en reçoit qu'une à la fois, pour ne pas manquer de mémoire.
+
 ## 0.30.0
 
 ### Corrections

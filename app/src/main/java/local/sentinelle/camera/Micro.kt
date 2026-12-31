@@ -23,7 +23,8 @@ class Micro(private val contexte: Context, private val sourd: () -> Boolean, pri
 
     private val memoire = ArrayDeque<Morceau>()
     private var format: MediaFormat? = null
-    private var fil: Thread? = null
+    /** Seul ce fil a le droit d'ecouter : un fil remplace s'arrete, meme si l'ecoute a deja ete relancee. */
+    @Volatile private var fil: Thread? = null
     @Volatile private var actif = false
     @Volatile var ecoute = Ecoute.DEFAUT
         set(v) { field = v; if (!v.son) synchronized(memoire) { memoire.clear() } }
@@ -40,7 +41,7 @@ class Micro(private val contexte: Context, private val sourd: () -> Boolean, pri
         if (actif) return
         actif = true
         val precedent = fil
-        fil = thread(name = "micro") { precedent?.join(5_000); boucle() }
+        thread(name = "micro", start = false) { precedent?.join(5_000); boucle() }.also { fil = it }.start()
     }
 
     @Synchronized
@@ -58,12 +59,14 @@ class Micro(private val contexte: Context, private val sourd: () -> Boolean, pri
         return Fragments.Son(FREQUENCE, 1, ByteArray(config.remaining()).also { config.duplicate().get(it) })
     }
 
+    private fun aMoi() = actif && Thread.currentThread() === fil
+
     private fun boucle() {
         var attente = 5_000L
-        while (actif && Thread.currentThread() === fil) {
+        while (aMoi()) {
             if (contexte.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) etat = "non autorise"
             else try { if (capter()) attente = 5_000L } catch (e: Exception) { etat = "en panne"; Log.w(TAG, "Micro en panne", e) }
-            if (!actif) break
+            if (!aMoi()) break
             try { Thread.sleep(attente) } catch (_: InterruptedException) {}
             attente = minOf(60_000, attente * 2)
         }
@@ -96,7 +99,7 @@ class Micro(private val contexte: Context, private val sourd: () -> Boolean, pri
             var muettes = 0
             var tranches = 0
             var pic = -99f
-            while (actif) {
+            while (aMoi()) {
                 val n = prise.read(s, 0, s.size)
                 if (n <= 0) throw IllegalStateException("lecture $n")
                 val duree = n * 1_000_000L / FREQUENCE

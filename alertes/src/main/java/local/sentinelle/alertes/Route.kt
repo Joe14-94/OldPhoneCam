@@ -106,6 +106,8 @@ class Route private constructor(private val contexte: Context, private val id: S
     private fun servir(client: Socket) {
         val l = try { ouvrir() } catch (e: Exception) { Log.w(TAG, "Camera injoignable : ${e.message}"); client.close(); return }
         val lien = Lien(l.entree, l.sortie, l.parTor) { try { client.close() } catch (_: Exception) {}; l.fermer() }
+        // Une autre application de ce telephone pourrait ouvrir des liaisons sans fin.
+        if (liens.size >= LIENS_MAX) { lien.fermer(); return }
         liens.add(lien)
         if (l.parTor) ouvertesTor.incrementAndGet()
         try {
@@ -180,7 +182,12 @@ class Route private constructor(private val contexte: Context, private val id: S
         var t: Tor? = null
         try {
             t = lancer(r)
-            if (!t.attendre(45_000)) throw IOException("Tor en cours de connexion (${t.avancement} %)")
+            // Pendant que Tor demarre, la camera peut revenir sur le Wi-Fi, par exemple apres sa mise a jour.
+            val limite = SystemClock.elapsedRealtime() + 45_000
+            while (!t.attendre(5_000)) {
+                if (sonder(r)) return direct(r).also { synchronized(choix) { voie = Voie.DIRECTE; verifie = SystemClock.elapsedRealtime() } }
+                if (!t.vivant || SystemClock.elapsedRealtime() > limite) throw IOException("Tor en cours de connexion (${t.avancement} %)")
+            }
             s = LocalSocket()
             s.connect(LocalSocketAddress(File(dossier(), "prise").path, LocalSocketAddress.Namespace.FILESYSTEM))
             s.soTimeout = 30_000
@@ -195,6 +202,8 @@ class Route private constructor(private val contexte: Context, private val id: S
             }
         } catch (e: IOException) {
             try { s?.close() } catch (_: IOException) {}
+            // Ni l'un ni l'autre ne marche : le prochain essai recommence par la liaison directe, au lieu d'attendre cinq minutes.
+            synchronized(choix) { voie = Voie.INCONNUE }
             synchronized(verrouTor) {
                 echecs++
                 // Apres un redemarrage de la camera, Tor garde l'ancien chemin : on repart d'un Tor neuf.
@@ -232,6 +241,7 @@ class Route private constructor(private val contexte: Context, private val id: S
         private const val PORT_CAMERA = 8443
         private const val VALIDE_DIRECT = 60_000L
         private const val ESSAI_DIRECT = 300_000L
+        private const val LIENS_MAX = 40
         private const val REPOS_TOR = 600_000L
         private val routes = HashMap<String, Route>()
 

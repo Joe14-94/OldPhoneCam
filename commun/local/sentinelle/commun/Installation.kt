@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.util.Log
 import java.io.File
 import java.io.IOException
+import local.sentinelle.camera.coeur.Avis
 
 /** Remplace l'application par une version plus recente d'elle-meme. Android exige la meme signature. */
 object Installation {
@@ -56,7 +57,11 @@ object Installation {
         }
     }
 
-    fun avertir(c: Context, titre: String, texte: String, cible: Intent?) {
+    /** Appele pour chaque notification, avec son [Avis]. Alertes les garde dans son historique. */
+    @Volatile var noter: ((Context, String, String) -> Unit)? = null
+
+    fun avertir(c: Context, type: String, titre: String, texte: String, cible: Intent?, version: String = "") {
+        noter?.invoke(c, type, version)
         val n = c.getSystemService(NotificationManager::class.java)
         n.createNotificationChannel(NotificationChannel("maj", "Mises à jour", NotificationManager.IMPORTANCE_HIGH))
         val b = Notification.Builder(c, "maj").setSmallIcon(c.resources.getIdentifier("icone", "drawable", c.packageName))
@@ -74,12 +79,12 @@ class SuiviInstallation : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val demande = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                Installation.avertir(c, "Mise à jour prête", "Touchez pour confirmer l'installation.", demande)
+                Installation.avertir(c, Avis.PRETE, "Mise à jour prête", "Touchez pour confirmer l'installation.", demande)
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {}
             else -> {
                 Log.w("Sentinelle", "Mise a jour refusee : $etat ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
-                Installation.avertir(c, "Mise à jour refusée", "Fichier incompatible ou signature différente.", null)
+                Installation.avertir(c, Avis.REFUSEE, "Mise à jour refusée", "Fichier incompatible ou signature différente.", null)
             }
         }
     }

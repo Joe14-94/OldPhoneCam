@@ -169,7 +169,9 @@ class Serveur(
             repeat(1000) {
                 // Le delai de la prise ne limite que chaque octet : celui-ci limite toute la demande.
                 var fin = couper(s, demandeMax)
-                val r = try { lire(entree, origine(s)) { fin?.cancel(false); reconnue(s); fin = couper(s, ENVOI_MAX) } } finally { fin?.cancel(false) } ?: return
+                var envoi = false
+                try {
+                val r = try { lire(entree, origine(s), { envois.tryAcquire().also { envoi = it } }) { fin?.cancel(false); reconnue(s); fin = couper(s, ENVOI_MAX) } } finally { fin?.cancel(false) } ?: return
                 val connue = sessions.valide(r.jeton) || jumelages.valide(r.entetes["x-alertes"])
                 if (connue) reconnue(s)
                 fin = couper(s, if (connue) ENVOI_MAX else ANONYME_MAX)
@@ -178,7 +180,10 @@ class Serveur(
                     if (rep.direct != null) { fin?.cancel(false); diffuser(s, rep.direct, r.jeton); return }
                     envoyer(s, rep, r.methode == "HEAD")
                 } finally { fin?.cancel(false) }
+                } finally { if (envoi) envois.release() }
             }
+        } catch (_: Occupe) {
+            try { envoyer(s, texte(503, "Une autre mise a jour est en cours"), false) } catch (_: Exception) {}
         } catch (_: RequeteInvalide) {
             try { envoyer(s, texte(400, "Requete invalide"), false) } catch (_: Exception) {}
         } catch (_: Exception) {
@@ -187,6 +192,9 @@ class Serveur(
     }
 
     private class RequeteInvalide : Exception()
+    private class Occupe : Exception()
+    /** Une mise a jour tient entiere en memoire : une seule a la fois. */
+    private val envois = java.util.concurrent.Semaphore(1)
 
     private fun ligne(e: InputStream): String? {
         val b = StringBuilder()
@@ -210,7 +218,7 @@ class Serveur(
         }
     }
 
-    private fun lire(e: InputStream, origine: String, grosse: () -> Unit): Requete? {
+    private fun lire(e: InputStream, origine: String, reserver: () -> Boolean, grosse: () -> Unit): Requete? {
         val premiere = (ligne(e) ?: return null).split(' ')
         if (premiere.size != 3 || !premiere[1].startsWith("/")) throw RequeteInvalide()
         val entetes = HashMap<String, String>()
@@ -228,6 +236,7 @@ class Serveur(
             sessions.valide(jeton(entetes)) && !sessions.consultation(sessions.identifiant(jeton(entetes)))) grande else 4096
         if (taille !in 0..limite) throw RequeteInvalide()
         if (limite > 4096) grosse()
+        if (taille > TAILLE_VOIX && !reserver()) throw Occupe()
         val corps = ByteArray(taille)
         var lu = 0
         while (lu < taille) {

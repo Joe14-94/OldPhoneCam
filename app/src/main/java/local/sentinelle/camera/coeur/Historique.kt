@@ -9,7 +9,7 @@ import java.nio.file.StandardCopyOption
 data class Recu(val heure: Long, val type: String, val objet: String, val sorte: String, val instance: String, val numero: Long, val clip: String) {
     /** La meme alerte peut etre renvoyee apres un redemarrage de la camera, sous une autre instance. */
     val cle get() = "$heure-$numero"
-    val titre get() = titre(type, objet, sorte) ?: "Alerte"
+    val titre get() = titre(type, objet, sorte) ?: Avis.titre(type, clip) ?: "Alerte"
     /** Page de la camera qui montre cette alerte. */
     val ouverture get() = if (type != Alertes.MOUVEMENT && type != Alertes.BRUIT) "direct"
         else "alerte/$instance/$numero/$heure/${sorte.ifEmpty { objet }.ifEmpty { type }}/$clip"
@@ -63,14 +63,48 @@ data class Recu(val heure: Long, val type: String, val objet: String, val sorte:
     }
 }
 
+/** Notifications que ce telephone cree lui-meme : la camera ne les a pas envoyees, souvent parce qu'elle est injoignable. */
+object Avis {
+    const val SILENCE = "silence"
+    const val RETOUR = "retour"
+    const val REFUS = "refus"
+    const val NOUVELLE = "nouvelle"
+    const val RESTE = "restemaj"
+    const val PRETE = "majprete"
+    const val REFUSEE = "majrefusee"
+    const val FAITE = "majfaite"
+    private val VERSIONS = setOf(NOUVELLE, RESTE, PRETE, REFUSEE, FAITE)
+
+    fun deVersion(type: String) = type in VERSIONS
+
+    /** [version] : par exemple « 0.30.0 », ou un texte vide. */
+    fun creer(type: String, heure: Long, version: String = ""): Recu? = Recu.creer(heure, type, "", "", "", 0, version.replace('.', '-'))
+
+    internal fun titre(type: String, version: String): String? {
+        val v = version.replace('-', '.')
+        return when (type) {
+            SILENCE -> "La caméra ne répond plus"
+            RETOUR -> "La caméra répond de nouveau"
+            REFUS -> "Ce téléphone n'est plus relié à la caméra"
+            NOUVELLE -> "OldPhoneCam $v est disponible"
+            RESTE -> "Il reste Alertes à mettre à jour"
+            PRETE -> "Mise à jour prête"
+            REFUSEE -> "Mise à jour refusée"
+            FAITE -> "Alertes est à jour" + if (v.isEmpty()) "" else ", version $v"
+            else -> null
+        }
+    }
+}
+
 /** Tri de l'historique. */
 enum class Famille(val nom: String) {
-    TOUT("Tout"), PERSONNE("Personnes"), VEHICULE("Véhicules"), MOUVEMENT("Autres mouvements"), BRUIT("Bruits"), ETAT("État de la caméra");
+    TOUT("Tout"), PERSONNE("Personnes"), VEHICULE("Véhicules"), MOUVEMENT("Autres mouvements"), BRUIT("Bruits"), ETAT("État de la caméra"), VERSIONS("Mises à jour");
     fun garde(r: Recu) = this == TOUT || this == de(r)
 
     companion object {
         fun de(r: Recu) = when {
             r.type == Alertes.BRUIT -> BRUIT
+            Avis.deVersion(r.type) -> VERSIONS
             r.type != Alertes.MOUVEMENT -> ETAT
             r.objet == "personne" -> PERSONNE
             r.objet == "vehicule" -> VEHICULE
@@ -81,7 +115,7 @@ enum class Famille(val nom: String) {
         fun bilan(l: List<Recu>): String {
             fun n(f: Famille, un: String, plusieurs: String) = l.count { de(it) == f }.let { if (it == 0) null else "$it ${if (it == 1) un else plusieurs}" }
             return listOfNotNull(n(PERSONNE, "personne", "personnes"), n(VEHICULE, "véhicule", "véhicules"), n(MOUVEMENT, "autre mouvement", "autres mouvements"),
-                n(BRUIT, "bruit", "bruits"), n(ETAT, "message sur la caméra", "messages sur la caméra")).joinToString(", ")
+                n(BRUIT, "bruit", "bruits"), n(ETAT, "message sur la caméra", "messages sur la caméra"), n(VERSIONS, "message sur les mises à jour", "messages sur les mises à jour")).joinToString(", ")
         }
     }
 }

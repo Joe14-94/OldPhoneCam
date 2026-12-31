@@ -111,7 +111,7 @@ class Commun(c: Context) {
     /** Recherche quotidienne des nouvelles versions sur GitHub. */
     var versions: Boolean get() = p.getBoolean("versions", true); set(v) { p.edit().putBoolean("versions", v).apply() }
     var publiee: String? get() = p.getString("publiee", null); set(v) { p.edit().putString("publiee", v).apply() }
-    var synthese: String get() = p.getString("synthese", "")!!; set(v) { p.edit().putString("synthese", v).apply() }
+    var journal: String get() = p.getString("journal", "")!!; set(v) { p.edit().putString("journal", v).remove("synthese").apply() }
     var chercheeLe: Long get() = p.getLong("chercheeLe", 0); set(v) { p.edit().putLong("chercheeLe", v).apply() }
     var annoncee: String? get() = p.getString("annoncee", null); set(v) { p.edit().putString("annoncee", v).apply() }
 

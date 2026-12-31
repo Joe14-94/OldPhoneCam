@@ -64,6 +64,34 @@ class Clips(
     private var changements = 0L
     private var memoire: List<Clip>? = null
 
+    /**
+     * Videos enregistrees alors que l'horloge avait recule : leur nom, une date, les ferait passer pour anciennes.
+     * Souche de la video, puis son rang : la souche de la plus recente d'alors, suivie d'un numero.
+     */
+    private val fichierRangs = File(dossier, "rangs")
+    private val rangs = HashMap<String, String>().apply {
+        try { if (fichierRangs.isFile) fichierRangs.readLines().map { it.split(' ') }.filter { it.size == 2 }.forEach { put(it[0], it[1]) } } catch (_: IOException) {}
+    }
+    private fun rang(id: String) = souche(id).let { rangs[it] ?: it }
+
+    private fun garderRangs() {
+        try {
+            if (rangs.isEmpty()) { fichierRangs.delete(); return }
+            val tmp = File(dossier, "rangs.tmp")
+            tmp.writeText(rangs.entries.joinToString("\n") { "${it.key} ${it.value}" })
+            java.nio.file.Files.move(tmp.toPath(), fichierRangs.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: IOException) {}
+    }
+
+    /** A appeler quand une video vient d'etre ajoutee. Deux cameras finissent rarement dans l'ordre : un petit ecart est normal. */
+    private fun classer(id: String) {
+        val dernier = liste().filter { it.id != id }.maxOfOrNull { rang(it.id) } ?: return
+        val moi = souche(id)
+        if (moi > dernier || instant(dernier) - instant(moi) < RECUL) return
+        rangs[moi] = dernier.substringBefore('~') + "~%08d".format(java.util.Locale.ROOT, (dernier.substringAfter('~', "0").toIntOrNull() ?: 0) + 1)
+        garderRangs()
+    }
+
     init {
         dossier.mkdirs()
         dossier.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() }
@@ -75,6 +103,7 @@ class Clips(
             if (utile != null && utile > 0 && utile < f.length()) try { RandomAccessFile(f, "rw").use { it.setLength(utile) } } catch (_: Exception) {}
             if (utile == 0L || !ID.matches(id) || !entieres.add(souche(id)) || !f.renameTo(File(dossier, "$id.vsc"))) f.delete()
         }
+        dossier.list().orEmpty().filter { it.endsWith(".vsc") }.mapTo(HashSet()) { souche(it.removeSuffix(".vsc")) }.let { la -> if (rangs.keys.retainAll(la)) garderRangs() }
         // Miniature ou positions sans video : coupure pendant un enregistrement ou un effacement.
         dossier.listFiles { f -> f.extension in ANNEXES && !File(dossier, f.nameWithoutExtension + ".vsc").isFile }?.forEach { it.delete() }
     }
@@ -87,7 +116,7 @@ class Clips(
     /** Efface une video, puis sa miniature et ses positions. */
     private fun effacer(id: String): Boolean {
         val fait = File(dossier, "$id.vsc").delete()
-        if (fait) sansAnnexes(id)
+        if (fait) { sansAnnexes(id); if (rangs.remove(souche(id)) != null) garderRangs() }
         change()
         return fait
     }
@@ -100,6 +129,7 @@ class Clips(
             ecrire(id, "vsc", chiffre, mini, traces, photo)
         }
         change()
+        classer(id)
         purger()
     }
 
@@ -167,6 +197,7 @@ class Clips(
                 renommer(nouveau); fermer(); poser(a)
                 check(annexe(id, PROVISOIRE).renameTo(annexe(id, "vsc"))) { "Clip non enregistre" }
                 change()
+                classer(id)
                 purger()
             }
         }
@@ -269,7 +300,7 @@ class Clips(
     @Synchronized
     fun limiter(octets: Long) { octetsMax = octets; change(); purger() }
 
-    private fun aEffacer(l: List<Clip>) = l.drop(1).reversed().sortedBy { interet(it.id) }
+    private fun aEffacer(l: List<Clip>) = l.sortedBy { rang(it.id) }.dropLast(1).sortedBy { interet(it.id) }
 
     /** Fait de la place pour une video qui n'a pas pu etre ecrite. */
     private fun liberer(octets: Long): Boolean {
@@ -301,6 +332,11 @@ class Clips(
 
         /** Identifiant sans etiquette : le meme pour la copie provisoire et pour la video entiere. */
         fun souche(id: String) = id.split('-').take(4).joinToString("-")
+        private const val RECUL = 15 * 60_000L
+        /** Date portee par une souche, sans fuseau : sert seulement a mesurer un ecart. */
+        private fun instant(souche: String) = try {
+            java.time.LocalDateTime.parse(souche.take(15), java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")).toEpochSecond(java.time.ZoneOffset.UTC) * 1000
+        } catch (_: java.time.DateTimeException) { 0L }
         /** Places proposees dans les reglages, en Go. */
         val CHOIX = listOf(1, 2, 5, 10, 20, 30, 50, 100, 200)
         /** Videos gardees meme si autre chose remplit le telephone. */

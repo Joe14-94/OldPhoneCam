@@ -282,9 +282,17 @@ function creerVue(face) {
   cadrer.className = 'lien reserve'; cadrer.textContent = 'Cadrer';
   cadrer.setAttribute('aria-label', `Choisir la partie filmée, caméra ${NOMS[face].toLowerCase()}`);
   cadrer.addEventListener('click', () => modifierCadrage(f, face));
+  const net = document.createElement('button');
+  net.className = 'lien reserve'; net.textContent = 'Mise au point';
+  net.setAttribute('aria-label', `Régler la mise au point, caméra ${NOMS[face].toLowerCase()}`);
+  net.addEventListener('click', () => {
+    // Après le changement de rubrique, qui remonte en haut de la page.
+    addEventListener('hashchange', () => { $('carteNettete').scrollIntoView({ block: 'start' }); $('nettete-' + face)?.focus({ preventScroll: true }); }, { once: true });
+    location.hash = 'reglages';
+  });
   verre.className = 'verre'; d.tabIndex = 0; d.setAttribute('role', 'group');
   d.setAttribute('aria-label', `Image de la caméra ${NOMS[face].toLowerCase()}. Touches plus, moins et flèches pour agrandir et déplacer.`);
-  plan.append(i, v); verre.append(plan); d.append(verre, info); barre.append(son, b, cadrer, z, q);
+  plan.append(i, v); verre.append(plan); d.append(verre, info); barre.append(son, b, cadrer, net, z, q);
   loupes.set(f, pincer(d, verre, { double: true })); l.append(t, barre); f.append(d, l); $('vues').append(f);
   return f;
 }

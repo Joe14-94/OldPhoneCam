@@ -2,6 +2,7 @@ package local.sentinelle.alertes
 
 import android.content.Context
 import android.content.Intent
+import local.sentinelle.camera.coeur.Avis
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Versions
 import local.sentinelle.camera.coeur.hex
@@ -16,8 +17,11 @@ import java.net.URL
  * La camera est mise a jour en premier : elle contient la version d'Alertes qui va avec, et la lui transmet ensuite.
  */
 class Publication(val nom: String, private val url: String, private val sha256: String, val taille: Int,
-                  /** Ameliorations et corrections, ou un texte vide. */
-                  val synthese: String) {
+                  /** Journal des versions, la plus recente en premier, ou un texte vide. */
+                  private val journal: String) {
+    /** Ce que cette version change pour quelqu'un qui a la version [installee]. */
+    fun nouveautes(installee: String) = Versions.nouveautes(journal, installee, nom)
+
     private val texte get() = "$nom $url $sha256 $taille"
 
     fun telecharger(avance: (Long) -> Unit): ByteArray {
@@ -59,7 +63,7 @@ class Publication(val nom: String, private val url: String, private val sha256: 
         fun derniere(c: Context): Publication? {
             val m = Commun(c).publiee?.split(' ') ?: return null
             if (m.size != 4) return null
-            return Publication(m[0], m[1], m[2], m[3].toInt(), Commun(c).synthese)
+            return Publication(m[0], m[1], m[2], m[3].toInt(), Commun(c).journal)
         }
 
         /** Interroge GitHub. Null si rien n'est publie, ou si la version publiee est incomplete. */
@@ -77,15 +81,28 @@ class Publication(val nom: String, private val url: String, private val sha256: 
                 val taille = f.getInt("size")
                 val nom = j.getString("tag_name").removePrefix("v")
                 if (!url.startsWith(FICHIERS) || ' ' in url || ' ' in nom || !Regex("[0-9a-f]{64}").matches(sha) || taille !in 1..30_000_000) return null
-                return Publication(nom, url, sha, taille, Versions.synthese(j.optString("body")))
+                return Publication(nom, url, sha, taille, journal(nom) ?: "## $nom\n${j.optString("body")}")
             } finally { h.disconnect() }
         }
+
+        /** Changements de chaque version. Null s'il est illisible : le texte de la publication le remplace. */
+        private fun journal(nom: String): String? = try {
+            val h = ouvrir("https://api.github.com/repos/Joe14-94/OldPhoneCam/contents/NOUVEAUTES.md?ref=v" + java.net.URLEncoder.encode(nom, "UTF-8"))
+            try {
+                h.setRequestProperty("Accept", "application/vnd.github.raw+json")
+                if (h.responseCode != 200) null else h.inputStream.bufferedReader().use { r ->
+                    val t = CharArray(Versions.JOURNAL_MAX); var n = 0
+                    while (n < t.size) { val k = r.read(t, n, t.size - n); if (k < 0) break; n += k }
+                    String(t, 0, n)
+                }
+            } finally { h.disconnect() }
+        } catch (_: IOException) { null }
 
         /** Garde la version trouvee. A appeler hors du fil d'affichage. */
         @Synchronized
         fun chercher(c: Context): Publication? {
             val r = Commun(c)
-            lire().let { r.publiee = it?.texte; r.synthese = it?.synthese ?: "" }
+            lire().let { r.publiee = it?.texte; r.journal = it?.journal ?: "" }
             r.chercheeLe = System.currentTimeMillis()
             return connue(c)
         }
@@ -98,7 +115,7 @@ class Publication(val nom: String, private val url: String, private val sha256: 
             val p = chercher(c) ?: return
             if (r.annoncee == p.nom) return
             r.annoncee = p.nom
-            Installation.avertir(c, "OldPhoneCam ${p.nom} est disponible", "Touchez, puis « Mettre à jour » : d'abord la caméra, puis Alertes sur ce téléphone.", Intent(c, Ecran::class.java))
+            Installation.avertir(c, Avis.NOUVELLE, "OldPhoneCam ${p.nom} est disponible", "Touchez, puis « Mettre à jour » : d'abord la caméra, puis Alertes sur ce téléphone.", Intent(c, Ecran::class.java), p.nom)
         }
     }
 }

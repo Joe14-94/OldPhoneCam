@@ -114,6 +114,15 @@ class DetecteurTest {
         assertNotNull(d.cadre)
     }
 
+    @Test fun `une zone d'une ou deux cases est surveillee, une zone vide ne declenche rien`() {
+        fun avec(cases: List<Int>) = scene().also { g -> cases.forEach { g[it] = 200f } }
+        for (choix in listOf(listOf(400), listOf(400, 401))) {
+            val z = Zones.lire(String(CharArray(Detecteur.COLONNES * Detecteur.LIGNES) { if (it in choix) '1' else '0' }))!!
+            val d = Detecteur(); repeat(300) { assertFalse(d.analyser(scene(), z)) }
+            assertTrue("$choix", (1..4).any { d.analyser(avec(choix), z) })
+            val e = Detecteur(); repeat(30) { e.analyser(scene(), z) }; assertFalse("ailleurs", (1..4).any { e.analyser(avec(listOf(100, 101, 102)), z) })
+        }
+    }
     @Test fun `une scene fixe ne declenche rien`() { val d = pret(); repeat(2000) { assertFalse(d.analyser(scene())) } }
     @Test fun `un objet declenche a la deuxieme image`() {
         val d = pret()
@@ -317,6 +326,23 @@ class ClipsTest {
         assertEquals(listOf(true), d.liste().map { it.archive })
         assertTrue(d.desarchiver(ids[0])); d.purger()
         assertTrue(d.liste().isEmpty() && dossier.root.list()!!.isEmpty())
+    }
+    @Test fun `quand l'horloge recule, la video la plus recente reste et les plus anciennes partent d'abord`() {
+        val c = Clips(dossier.root, octetsMax = 300)
+        c.ajouter("20261221-110000-0000", ByteArray(100)); c.ajouter("20261221-120000-0000", ByteArray(100))
+        // Horloge revenue de deux heures en arriere.
+        c.ajouter("20261221-100000-aaaa", ByteArray(100)); c.ajouter("20261221-100100-bbbb", ByteArray(100))
+        assertEquals(setOf("20261221-120000-0000", "20261221-100000-aaaa", "20261221-100100-bbbb"), c.liste().map { it.id }.toSet())
+        // Le rang survit a un redemarrage.
+        val d = Clips(dossier.root, octetsMax = 200); d.purger()
+        assertEquals(setOf("20261221-100000-aaaa", "20261221-100100-bbbb"), d.liste().map { it.id }.toSet())
+        // Horloge remise a l'heure.
+        d.ajouter("20261221-121000-cccc", ByteArray(100)); assertEquals(setOf("20261221-100100-bbbb", "20261221-121000-cccc"), d.liste().map { it.id }.toSet())
+        d.liste().forEach { d.supprimer(it.id) }; assertEquals(emptyList<String>(), dossier.root.list()!!.toList())
+    }
+    @Test fun `deux cameras qui finissent dans le desordre ne changent rien`() {
+        val c = Clips(dossier.root, octetsMax = 200)
+        c.ajouter("20261221-110030-0000", ByteArray(100)); c.ajouter("20261221-110000-0000", ByteArray(100)); assertEquals(2, dossier.root.list()!!.size)
     }
     @Test fun `un telephone rempli par autre chose garde ses videos, et une horloge fausse n'efface rien`() {
         var libre = 100L
@@ -988,6 +1014,11 @@ class ServeurTest {
         assertTrue(post(p, "/api/maj", "P".repeat(500_000), auth).startsWith("HTTP/1.1 200"))
         assertEquals(500_000, a.recu)
         assertTrue(post(p, "/api/maj", "non", auth).startsWith("HTTP/1.1 400"))
+        // Un envoi lent occupe la seule place ; elle se libere quand il s'arrete.
+        val lent = Socket("127.0.0.1", p).apply { soTimeout = 5_000 }; lent.getOutputStream().write("POST /api/maj HTTP/1.1\r\nHost: x\r\n$auth\r\nContent-Length: 500000\r\n\r\nP".toByteArray()); lent.getOutputStream().flush(); Thread.sleep(500)
+        val autre = Socket("127.0.0.1", p).apply { soTimeout = 5_000 }; autre.getOutputStream().write("POST /api/maj HTTP/1.1\r\nHost: x\r\n$auth\r\nContent-Length: 500000\r\n\r\n".toByteArray()); autre.getOutputStream().flush()
+        assertTrue(autre.getInputStream().bufferedReader().readLine().startsWith("HTTP/1.1 503")); autre.close(); lent.close(); Thread.sleep(500)
+        assertTrue(post(p, "/api/maj", "P".repeat(500_000), auth).startsWith("HTTP/1.1 200"))
         for (t in listOf("", "autre", "arriere,arriere", "arriere,", "arriere,zoom,avant"))
             assertTrue(t, post(p, "/api/capteurs", t, auth).startsWith("HTTP/1.1 400"))
         assertTrue(post(p, "/api/capteurs", "zoom,arriere", auth).startsWith("HTTP/1.1 200"))

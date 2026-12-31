@@ -48,7 +48,7 @@ class Reprise : Activity() {
                     app.startActivity(Intent(app, Reprise::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 } catch (e: Exception) {
                     Log.e("Sentinelle", "Reprise impossible", e)
-                    Installation.avertir(app, "La surveillance est arrêtée", "Touchez pour la reprendre.", Intent(app, Ecran::class.java))
+                    Installation.avertir(app, "arret", "La surveillance est arrêtée", "Touchez pour la reprendre.", Intent(app, Ecran::class.java))
                 }
             }, attente)
         }

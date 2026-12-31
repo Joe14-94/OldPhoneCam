@@ -21,6 +21,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import local.sentinelle.camera.coeur.Alertes
+import local.sentinelle.camera.coeur.Avis
 import local.sentinelle.camera.coeur.Parc
 import local.sentinelle.camera.coeur.Recu
 import local.sentinelle.camera.coeur.Vigie
@@ -133,7 +134,7 @@ class Ecoute : Service() {
                     if (detruit) return
                     if (rep.code == 401) {
                         joignable = null
-                        if (!r.refuse) { r.refuse = true; alerter(REFUSE, "alertes", "Ce téléphone n'est plus relié à la caméra", "Il ne reçoit plus d'alertes. Ouvrez OldPhoneCam Alertes pour le relier de nouveau.") }
+                        if (!r.refuse) { r.refuse = true; garder(Avis.REFUS); alerter(REFUSE, "alertes", "Ce téléphone n'est plus relié à la caméra", "Il ne reçoit plus d'alertes. Ouvrez OldPhoneCam Alertes pour le relier de nouveau.") }
                         terminer(); return
                     }
                     if (rep.code != 200) throw java.io.IOException("réponse ${rep.code}")
@@ -141,7 +142,8 @@ class Ecoute : Service() {
                     if (r.refuse) { r.refuse = false; notes.cancel(id, REFUSE); Reveil.programmer(this@Ecoute) }
                     if (vigie.contact(SystemClock.elapsedRealtime()) == Vigie.Avis.RETOUR) {
                         notes.cancel(id, 2)
-                        alerter(3, "infos", "La caméra répond de nouveau", heure(System.currentTimeMillis()))
+                        garder(Avis.RETOUR)
+                        alerter(3, "infos", "La caméra répond de nouveau", heure(System.currentTimeMillis()), HISTORIQUE)
                     }
                     joignable = true
                     debutPanne = 0
@@ -188,14 +190,16 @@ class Ecoute : Service() {
                     if (debutPanne == 0L) debutPanne = maintenant
                     val enLigne = enLigne()
                     // Reste eveille le temps de conclure, puis laisse dormir le telephone entre les essais.
-                    veille.acquire(if (enLigne && maintenant - debutPanne < 300_000) 120_000 else 10_000)
+                    veille.acquire(if (enLigne && maintenant - debutPanne < EVEIL_PANNE) 120_000 else 10_000)
                     Log.w(TAG, "Liaison interrompue : ${e.javaClass.simpleName}")
                     joignable = false
                     montrerEtat()
-                    if (vigie.echec(maintenant, enLigne) == Vigie.Avis.SILENCE)
-                        alerter(2, "alertes", "La caméra ne répond plus", "Coupure de courant, ou de réseau possible.")
+                    if (vigie.echec(maintenant, enLigne) == Vigie.Avis.SILENCE) {
+                        garder(Avis.SILENCE)
+                        alerter(2, "alertes", "La caméra ne répond plus", "Coupure de courant, ou de réseau possible.", HISTORIQUE)
+                    }
                     try { synchronized(signal) { signal.wait(pause) } } catch (_: InterruptedException) { return }
-                    pause = minOf(60_000, pause * 2)
+                    pause = minOf(if (maintenant - debutPanne < EVEIL_PANNE) 15_000 else 60_000, pause * 2)
                 }
             }
         }
@@ -207,7 +211,7 @@ class Ecoute : Service() {
                 val v = l.version() ?: return@synchronized true
                 if (v.code <= Installation.version(this@Ecoute) || v.code == r.essai) return@synchronized true
                 if (!packageManager.canRequestPackageInstalls()) {
-                    Installation.avertir(this@Ecoute, "Il reste Alertes à mettre à jour", "La caméra est en version ${v.nom}. Touchez, puis « Mettre à jour Alertes en ${v.nom} ».", Intent(this@Ecoute, Ecran::class.java))
+                    Installation.avertir(this@Ecoute, Avis.RESTE, "Il reste Alertes à mettre à jour", "La caméra est en version ${v.nom}. Touchez, puis « Mettre à jour Alertes en ${v.nom} ».", Intent(this@Ecoute, Ecran::class.java))
                     return@synchronized true
                 }
                 val apk = l.telecharger(v)
@@ -259,6 +263,11 @@ class Ecoute : Service() {
                 try { for (x in autres) Liaison(route.adresse(), r.empreinte).miniature(instance, x.numero, jeton)?.let { h.illustrer(x, it) } }
                 catch (e: Exception) { Log.w(TAG, "Photos de l'historique non recues : ${e.javaClass.simpleName}") }
             }
+        }
+
+        /** Notification creee par ce telephone. Gardee meme si les notifications de cette camera sont coupees. */
+        private fun garder(type: String) {
+            try { Avis.creer(type, System.currentTimeMillis())?.let { Historiques.de(this@Ecoute, id).ajouter(listOf(it)) } } catch (e: Exception) { Log.w(TAG, "Historique non ecrit", e) }
         }
 
         /** Page a ouvrir : la photo de l'alerte, ou la liste des videos si la camera date d'avant la version 0.19.0. */
@@ -319,6 +328,8 @@ class Ecoute : Service() {
         /** Avec plusieurs cameras, son nom ouvre le titre : c'est ce que montre une montre ou un ecran verrouille. */
         private fun base(canal: String, titre: String, rubrique: String): Notification.Builder {
             val nom = if (suivis.size > 1) "${Reglages(this@Ecoute, id).nom} : " else ""
+            // Camera injoignable : sa page ne montrerait rien, l'historique si.
+            if (rubrique == HISTORIQUE) return note(canal, nom + titre, Intent(this@Ecoute, Journal::class.java).setAction("$id/$rubrique"))
             return note(canal, nom + titre, Intent(this@Ecoute, Vue::class.java).setAction("$id/$rubrique").putExtra(Vue.CAMERA, id).putExtra(Vue.RUBRIQUE, rubrique))
         }
 
@@ -364,6 +375,7 @@ class Ecoute : Service() {
             return Parc.Etat(r.nom, s?.joignable, s?.arme, Route.de(c, id).parTor, r.refuse, s?.batterie, s?.secteur, r.muette, s?.consultation == true)
         }
         private const val REFUSE = 4
+        private const val HISTORIQUE = "historique"
         /** Coupe ou retablit les notifications d'une camera sur ce telephone. Celles deja affichees s'effacent. */
         fun taire(c: Context, id: String, muette: Boolean) {
             Reglages(c, id).muette = muette
@@ -374,6 +386,8 @@ class Ecoute : Service() {
         fun confirmer(id: String, actif: Boolean) { suivis[id]?.let { it.certainJusqua = SystemClock.elapsedRealtime() + 5_000; it.arme = actif } }
         /** La camera rend la main au bout de 50 secondes au plus. */
         private const val ATTENTE_MAX = 90_000L
+        /** Camera perdue : duree pendant laquelle les essais restent serres, meme telephone en veille. */
+        private const val EVEIL_PANNE = 900_000L
         fun lancer(c: Context, tout: Boolean = false) { c.startForegroundService(Intent(c, Ecoute::class.java).putExtra(TOUT, tout)) }
     }
 }
@@ -383,7 +397,7 @@ class Reveil : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (i.action == Intent.ACTION_MY_PACKAGE_REPLACED && Commun(c).suivie) {
             Commun(c).suivie = false
-            Installation.avertir(c, "Alertes est à jour", "Version ${Installation.nom(c)} installée. Touchez pour ouvrir.", Intent(c, Ecran::class.java))
+            Installation.avertir(c, Avis.FAITE, "Alertes est à jour", "Version ${Installation.nom(c)} installée. Touchez pour ouvrir.", Intent(c, Ecran::class.java), Installation.nom(c))
         }
         if (Cameras.liste(c).all { Reglages(c, it).refuse }) return
         programmer(c)

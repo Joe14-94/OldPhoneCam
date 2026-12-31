@@ -11,9 +11,11 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import android.widget.ImageView
 import local.sentinelle.camera.coeur.Activite
+import local.sentinelle.camera.coeur.Avis
 import local.sentinelle.camera.coeur.Famille
 import local.sentinelle.camera.coeur.Historique
 import local.sentinelle.camera.coeur.Recu
+import local.sentinelle.commun.Installation
 import local.sentinelle.commun.Page
 import java.io.File
 import java.security.KeyStore
@@ -37,6 +39,10 @@ object Historiques {
         ouverts.getOrPut(e) { Historique(File(c.filesDir, "historique/$e"), ::sceller, ::ouvrir) }
     }
 
+    /** Notifications qui ne viennent d'aucune camera : nouvelles versions et mises a jour. */
+    @Synchronized
+    fun application(c: Context): Historique = ouverts.getOrPut("application") { Historique(File(c.filesDir, "historique/application"), ::sceller, ::ouvrir) }
+
     private fun sceller(o: ByteArray): ByteArray =
         Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.ENCRYPT_MODE, cle()); iv + doFinal(o) }
 
@@ -55,9 +61,19 @@ object Historiques {
     }
 }
 
+/** Garde aussi les notifications de mise a jour, d'ou qu'elles partent. */
+class Application : android.app.Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Installation.noter = { c, type, version ->
+            try { Avis.creer(type, System.currentTimeMillis(), version)?.let { Historiques.application(c).ajouter(listOf(it)) } } catch (e: Exception) { Log.w("Journal", "Historique non ecrit", e) }
+        }
+    }
+}
+
 /** Alertes recues, avec leur photo, gardees sur ce telephone. Et activite de chaque camera, demandee a la camera a chaque ouverture. */
 class Journal : Activity() {
-    private class Ligne(val camera: String, val nom: String, val recu: Recu)
+    private class Ligne(/** Null pour l'application elle-meme. */ val camera: String?, val nom: String, val recu: Recu)
 
     private lateinit var page: Page
     private val fil = Executors.newSingleThreadExecutor()
@@ -90,10 +106,8 @@ class Journal : Activity() {
     override fun onDestroy() { fil.shutdownNow(); super.onDestroy() }
 
     private fun lire() = fil.execute {
-        val l = Cameras.liste(this).flatMap { id ->
-            val nom = Reglages(this, id).nom
-            Historiques.de(this, id).run { try { purger() } catch (_: Exception) {}; liste().map { Ligne(id, nom, it) } }
-        }.sortedByDescending { it.recu.heure }
+        fun lignes(h: Historique, id: String?, nom: String): List<Ligne> { try { h.purger() } catch (_: Exception) {}; return h.liste().map { Ligne(id, nom, it) } }
+        val l = (Cameras.liste(this).flatMap { lignes(Historiques.de(this, it), it, Reglages(this, it).nom) } + lignes(Historiques.application(this), null, "Alertes")).sortedByDescending { it.recu.heure }
         runOnUiThread { if (!isDestroyed) { toutes = l; dessiner() } }
     }
 
@@ -118,7 +132,7 @@ class Journal : Activity() {
             val j = jour(x.recu.heure)
             if (j != jour) { jour = j; page.carte(j); page.texte(Famille.bilan(parJour.getValue(j).map { it.recu })) }
             val h = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(x.recu.heure))
-            val illustree = Historiques.de(this, x.camera).illustree(x.recu)
+            val illustree = x.camera != null && Historiques.de(this, x.camera).illustree(x.recu)
             val image = page.ligne(x.recu.titre, if (connues.size > 1) "$h · ${x.nom}" else h, illustree) { ouvrir(x) }
             if (illustree) charger(x, 4) { b -> if (n == dessin) image?.setImageBitmap(b) }
         }
@@ -127,8 +141,8 @@ class Journal : Activity() {
         if (toutes.isNotEmpty()) page.carte()
         if (toutes.isNotEmpty()) page.discret("Effacer l'historique", danger = true) {
             AlertDialog.Builder(this).setTitle("Effacer l'historique ?")
-                .setMessage("Les alertes et leurs photos sont effacées de ce téléphone, pour toutes les caméras. Les vidéos restent sur les caméras.")
-                .setPositiveButton("Effacer") { _, _ -> fil.execute { connues.forEach { Historiques.de(this, it).effacer() }; runOnUiThread { if (!isDestroyed) lire() } } }
+                .setMessage("Les notifications et leurs photos sont effacées de ce téléphone, pour toutes les caméras. Les vidéos restent sur les caméras.")
+                .setPositiveButton("Effacer") { _, _ -> fil.execute { connues.forEach { Historiques.de(this, it).effacer() }; Historiques.application(this).effacer(); runOnUiThread { if (!isDestroyed) lire() } } }
                 .setNegativeButton("Annuler", null).show()
         }
     }
@@ -195,7 +209,7 @@ class Journal : Activity() {
     private fun recommencer() { montrees = LOT; page.haut(); dessiner() }
 
     private fun charger(x: Ligne, reduction: Int, poser: (android.graphics.Bitmap) -> Unit) = fil.execute {
-        val o = Historiques.de(this, x.camera).photo(x.recu) ?: return@execute
+        val o = Historiques.de(this, x.camera ?: return@execute).photo(x.recu) ?: return@execute
         val taille = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeByteArray(o, 0, o.size, it) }
         if (taille.outWidth !in 1..4096 || taille.outHeight !in 1..4096) return@execute
         val b = BitmapFactory.decodeByteArray(o, 0, o.size, BitmapFactory.Options().apply { inSampleSize = reduction }) ?: return@execute
@@ -211,7 +225,7 @@ class Journal : Activity() {
         if (video) d.setPositiveButton("Voir la vidéo") { _, _ ->
             startActivity(Intent(this, Vue::class.java).putExtra(Vue.CAMERA, x.camera).putExtra(Vue.RUBRIQUE, x.recu.ouverture))
         }
-        if (Historiques.de(this, x.camera).illustree(x.recu)) { d.setView(image); charger(x, 1) { image.setImageBitmap(it) } }
+        if (x.camera != null && Historiques.de(this, x.camera).illustree(x.recu)) { d.setView(image); charger(x, 1) { image.setImageBitmap(it) } }
         d.show()
     }
 

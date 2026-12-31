@@ -240,7 +240,7 @@ class Detecteur(
             return true
         }
         // Une petite zone ne contient pas assez de cases pour le seuil normal.
-        val minimum = minOf(casesMin, maxOf(2, tailleZones * 3 / 10))
+        val minimum = minOf(casesMin, maxOf(tailleZones.coerceIn(1, 2), tailleZones * 3 / 10))
         suite = if (dansZones >= minimum) suite + 1 else 0
         suitePiste = if (dansZones >= PISTE_MIN) suitePiste + 1 else 0
         if (suite < imagesMin && suitePiste < imagesMin) return false

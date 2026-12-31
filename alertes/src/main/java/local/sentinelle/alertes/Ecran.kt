@@ -252,6 +252,12 @@ class Ecran : Activity() {
             }
         }
 
+        if (!Ecoute.etatDe(this, id).consultation) {
+            page.carte("Image, détection et micro")
+            page.texte("Mise au point, sensibilité, durée des vidéos et son se règlent sur la caméra. Les zones et le cadrage sont sous l'image en direct.")
+            page.second("Ouvrir les réglages de la caméra") { voir("reglages", id) }
+        }
+
         page.carte("Accès à distance")
         page.texte(if (r.torAdresse.isEmpty()) "Pas encore prêt. Gardez ce téléphone sur le Wi-Fi de la caméra une minute, puis rouvrez Alertes."
             else "Prêt. Hors de chez vous, la liaison passe par Tor, sans VPN à installer.")
@@ -552,7 +558,9 @@ class Ecran : Activity() {
         montrer(t.toutes, retard.size > 1)
         t.chercher.isEnabled = !travail && !Chantier.actif
         if (t.avis.text.toString() != avis) t.avis.text = avis
-        val synthese = if (p != null && (retard.isNotEmpty() || nouvelle != null)) p.synthese else ""
+        // Seulement ce qui change pour l'application la plus en retard, parmi celles a mettre a jour.
+        val installee = (retard.mapNotNull { versions[it]?.nom } + listOfNotNull(nouvelle?.let { Installation.nom(this) })).reduceOrNull { a, b -> if (Versions.plusRecente(a, b)) b else a }
+        val synthese = installee?.let { i -> p?.nouveautes(i)?.takeIf { it.isNotEmpty() }?.let { "Ce qui change depuis la $i\n\n$it" } } ?: ""
         if (t.synthese.text.toString() != synthese) t.synthese.text = synthese
     }
 

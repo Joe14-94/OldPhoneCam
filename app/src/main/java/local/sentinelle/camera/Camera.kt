@@ -570,7 +570,9 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             if (copies < COPIES.size && t - debutClip >= COPIES[copies]) { copies++; decrire(c) }
             // Decoupe seulement si le mouvement continue : sinon le delai « apres » va a son terme.
             val long = t - debutClip > DUREE_MAX && t - dernierMouvement < 2_000
-            if (long || t - dernierMouvement > apres) {
+            // Une analyse en cours peut encore reconnaitre quelqu'un : la video l'attend, pour garder son etiquette.
+            val attendue = rechercheEnCours && t - derniereRecherche < ANALYSE_MAX
+            if (long || t - dernierMouvement > apres && !attendue) {
                 finirClip()
                 if (long) commencerClip()
             }
@@ -659,13 +661,20 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val mobiles = detecteur.mobiles
         val instant = instantUs
         val n = ouverture
+        val filme = clip; val nom = idClip
         val zones = surveillees; val angle = Math.floorMod(rotation(), 360)
         reconnaissance.chercher(image, L_VUE, H_VUE, vue, angle) { r ->
             h.post {
                 rechercheEnCours = false
                 // Camera rouverte entre-temps : cette image peut dater d'avant un nouveau masque.
                 if (n != ouverture) return@post
-                if (r == null) { if (clip != null) alerterMouvement(t) }
+                if (clip !== filme) {
+                    // La video a change pendant l'analyse : l'alerte part quand meme, avec la video ou l'objet a ete vu.
+                    if (r == null) { alertes.ajouter(Alertes.MOUVEMENT, clip = nom); return@post }
+                    dernierResultat = SystemClock.elapsedRealtime()
+                    suivi.retenir(r, mobiles, vue, t, zones, angle)?.let { signalerTard(it, image, t, nom) }
+                }
+                else if (r == null) { if (clip != null) alerterMouvement(t) }
                 else {
                     dernierResultat = SystemClock.elapsedRealtime()
                     if (clip != null) {
@@ -721,6 +730,14 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             alerteEnCours = alertes.ajouter(Alertes.MOUVEMENT, o.genre.code, o.sorte?.code, idClip) { vignette }
             instantAlerte = t
         } else if (mieux && alerteEnCours != 0L && t - instantAlerte < CHOIX_IMAGE) vignette?.let { alertes.illustrer(alerteEnCours, it) }
+    }
+
+    /** Ne touche pas a la video en cours : ni etiquette, ni positions, ni image. */
+    private fun signalerTard(o: Objet, image: ByteArray, t: Long, nom: String) {
+        val precedente = derniereVue.put(o.genre, t)
+        if (precedente != null && t - precedente <= ABSENCE) return
+        Log.i(TAG, "Camera ${face.code} : ${o.genre.code}, reconnu apres la fin de la video")
+        alertes.ajouter(Alertes.MOUVEMENT, o.genre.code, o.sorte?.code, nom) { miniature(image, o.cases(L_VUE, H_VUE), o.zone) }
     }
 
     /** Garde, pour ce clip, l'image la plus parlante, puis celle ou l'objet est le plus grand dans les deux secondes. Rend vrai si elle a change. */
@@ -968,6 +985,8 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         private const val H_VUE = 480
         /** Sans reponse du modele dans ce delai, l'alerte part quand meme. */
         private const val REPONSE_MAX = 6_000L
+        /** Au-dela, une video finie n'attend plus son analyse. */
+        private const val ANALYSE_MAX = 10_000L
         /** Absence apres laquelle un nouveau passage redonne une alerte. */
         private const val ABSENCE = 60_000L
         /** Plus grand cote, en pixels, des miniatures de la liste. */

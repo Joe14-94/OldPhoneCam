@@ -41,10 +41,17 @@ class HistoriqueTest {
         assertNull(Recu.creer(heure, "mouvement", "../x", "", "ab", 1, "")); assertNull(Recu.creer(heure, "a b", "", "", "ab", 1, "")); assertNull(Recu.creer(heure, "bruit", "", "", "ab", 1, "x\ny")); assertNull(Recu.creer(-1, "bruit", "", "", "ab", 1, ""))
         val h = ouvrir(); val a = recu(1); h.ajouter(listOf(a)); h.illustrer(a, ByteArray(1_000_001)); assertFalse(h.illustree(a)); h.illustrer(recu(9), byteArrayOf(1)); assertFalse(h.illustree(recu(9)))
     }
+    @Test fun `les notifications creees par le telephone sont gardees, camera injoignable ou non`() {
+        val h = ouvrir(); val l = listOf(Avis.SILENCE, Avis.RETOUR, Avis.REFUS, Avis.RESTE, Avis.PRETE, Avis.REFUSEE).mapIndexed { n, t -> Avis.creer(t, heure + n)!! } + Avis.creer(Avis.NOUVELLE, heure + 9, "0.30.0")!! + Avis.creer(Avis.FAITE, heure + 10, "0.30.0")!!
+        heure += 100; h.ajouter(l); val r = ouvrir().liste()
+        assertEquals(8, r.size); assertEquals("Alertes est à jour, version 0.30.0", r[0].titre); assertEquals("OldPhoneCam 0.30.0 est disponible", r[1].titre); assertEquals("La caméra ne répond plus", r.last().titre)
+        assertTrue(r.none { it.titre == "Alerte" }); assertEquals(listOf(3, 5), listOf(Famille.ETAT, Famille.VERSIONS).map { f -> r.count(f::garde) })
+        assertEquals("3 messages sur la caméra, 5 messages sur les mises à jour", Famille.bilan(r)); assertEquals("direct", r[1].ouverture)
+    }
     @Test fun `le tri et le bilan`() {
         val l = listOf(recu(1, objet = "personne"), recu(2, objet = "personne"), recu(3, objet = "vehicule", sorte = "moto"), recu(4), recu(5, type = "bruit"), recu(6, type = "panne"))
         assertEquals("2 personnes, 1 véhicule, 1 autre mouvement, 1 bruit, 1 message sur la caméra", Famille.bilan(l)); assertEquals("", Famille.bilan(emptyList()))
-        assertEquals(listOf(6, 2, 1, 1, 1, 1), Famille.entries.map { f -> l.count(f::garde) })
+        assertEquals(listOf(6, 2, 1, 1, 1, 1, 0), Famille.entries.map { f -> l.count(f::garde) })
         assertEquals("Moto détectée", l[2].titre); assertEquals("Alerte", recu(7, type = "nouveau").titre)
         assertEquals("alerte/ab12/3/$heure/moto/20261229-160942-68ff", l[2].ouverture); assertEquals("direct", l[5].ouverture)
     }
