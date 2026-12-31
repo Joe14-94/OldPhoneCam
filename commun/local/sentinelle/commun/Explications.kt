@@ -16,7 +16,7 @@ object Explications {
             "OldPhoneCam s'adapte à chaque modèle, mais ne peut pas être essayée sur tous. Sur certains, une seule caméra peut filmer à la fois, ou la reconnaissance des personnes est lente.\n\n" +
             "Certaines marques arrêtent aussi les applications restées ouvertes longtemps. Laissez OldPhoneCam tourner quelques jours chez vous avant de compter sur elle.",
         "Ne comptez pas uniquement sur elle" to
-            "Une coupure de courant prolongée, une panne d'Internet ou un téléphone arrêté empêchent les alertes. Une personne ou un véhicule peut aussi ne pas être reconnu, surtout de nuit ou de loin.",
+            "Une coupure de courant prolongée, une panne d'Internet ou un téléphone arrêté empêchent les alertes. Une personne ou un véhicule peut aussi ne pas être reconnu, surtout de nuit ou de loin. La nuit, une caméra masquée ou déplacée n'est pas signalée : une lampe qui s'éteint donne la même image. Si sa vue est encore noire à 10 h, l'alerte part à ce moment-là.",
         "Respectez la vie privée des autres" to
             "Filmez votre propriété, pas la rue ni chez vos voisins. Prévenez les personnes qui vivent ou travaillent sur place. Les règles dépendent de votre pays.",
     ))

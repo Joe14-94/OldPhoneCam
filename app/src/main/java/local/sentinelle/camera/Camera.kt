@@ -608,7 +608,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         val sombre = nuit.active
         if (nuit.mesurer(grille.sortedArray()[grille.size / 2], effort, t)) suivrePhares(n, t, image.timestamp / 1_000_000, mouvement) else if (sombre) phares.oublier()
         if (nuit.active != sombre) Log.i(TAG, "Camera ${face.code} : ${if (sombre) "jour" else "nuit"}, effort ${effort?.toInt()}")
-        if (regard.analyser(grille, t, nuit.active)) {
+        if (regard.analyser(grille, t, nuit.active, effort, java.time.LocalTime.now().hour)) {
             Log.w(TAG, "Camera ${face.code} : vue perdue ou changee")
             alertes.ajouter(Alertes.MASQUEE) { miniature() }
         }

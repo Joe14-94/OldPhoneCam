@@ -1,5 +1,11 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.30.0
+
+### Corrections
+
+- **Fausses alertes la nuit :** le soir et la nuit, une lumière qui s'allume ou s'éteint ne déclenche plus l'alerte « Caméra masquée, déplacée ou sans lumière ». En contrepartie, un cache posé la nuit n'est signalé que vers 10 h, si l'image est encore noire, et une caméra déplacée la nuit peut ne pas être signalée. En journée, rien ne change.
+
 ## 0.29.0
 
 ### Améliorations

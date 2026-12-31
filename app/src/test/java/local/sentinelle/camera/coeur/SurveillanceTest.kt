@@ -24,10 +24,10 @@ class RegardTest {
     private class Jeu(val r: Regard = Regard()) {
         var t = 0L
         val alea = Random(2)
-        fun voir(secondes: Int, nuit: Boolean = false, vue: (Int) -> FloatArray): Int = (0 until secondes * 5).count { i ->
+        fun voir(secondes: Int, nuit: Boolean = false, effort: Float? = null, heure: Int = 12, vue: (Int) -> FloatArray): Int = (0 until secondes * 5).count { i ->
             t += 200
             val g = vue(i)
-            r.analyser(FloatArray(CASES) { (g[it] + alea.nextGaussian().toFloat()).coerceIn(0f, 255f) }, t, nuit)
+            r.analyser(FloatArray(CASES) { (g[it] + alea.nextGaussian().toFloat()).coerceIn(0f, 255f) }, t, nuit, effort, heure)
         }
     }
 
@@ -68,6 +68,31 @@ class RegardTest {
     @Test fun `la nuit, un lampadaire qui s'allume ne donne pas d'alerte`() {
         val j = Jeu(); val a = scene(5, 40); val b = scene(5, 90)
         assertEquals(0, j.voir(120, true) { a }); assertEquals(0, j.voir(600, true) { b })
+    }
+    @Test fun `le soir ou la nuit, une lampe qui s'allume ou s'eteint ne donne pas d'alerte`() {
+        val eclairee = scene(20, 160)
+        // Piece eclairee le soir, puis lampe eteinte.
+        val soir = Jeu(); assertEquals(0, soir.voir(600, false, 15f, 22) { eclairee }); assertEquals(0, soir.voir(600, true, 90f, 23) { noir })
+        // Projecteur puissant, allume cinq minutes en pleine nuit.
+        val n = Jeu(); n.voir(300, true, 90f, 2) { noir }
+        repeat(3) { assertEquals(0, n.voir(300, false, 3f, 2) { eclairee }); assertEquals(0, n.voir(300, true, 90f, 2) { noir }) }
+        // Eclairage public qui s'allume au crepuscule, avant que la nuit soit reconnue.
+        val c = Jeu(); c.voir(300, false, 20f, 18) { jour }; assertEquals(0, c.voir(300, false, 12f, 18) { eclairee })
+    }
+    @Test fun `en plein jour, un cache est signale a toute heure`() {
+        for (h in listOf(8, 12, 19)) { val j = Jeu(); j.voir(60, false, 0.1f, h) { jour }; assertEquals("$h h", 1, j.voir(60, true, 90f, h) { noir }) }
+        val sombre = Jeu(); sombre.voir(60, false, 15f, 12) { jour }; assertEquals("piece sombre, a midi", 1, sombre.voir(60, true, 90f, 12) { noir })
+    }
+    @Test fun `un cache pose la nuit est signale une fois, au milieu du jour suivant`() {
+        val j = Jeu(); j.voir(60, false, 0.1f, 17) { jour }; j.voir(1200, true, 90f, 22) { i -> FloatArray(CASES) { k -> jour[k] * maxOf(0.2f, 1 - i / 3000f) } }
+        assertEquals(0, j.voir(600, true, 90f, 23) { noir }); j.r.oublier()
+        assertEquals(0, j.voir(600, true, 90f, 9) { noir }); assertEquals(1, j.voir(1200, true, 90f, 10) { noir })
+        // La vue revient avec le jour : rien.
+        val n = Jeu(); n.voir(60, false, 0.1f, 17) { jour }; n.voir(1800, true, 60f, 18) { i -> FloatArray(CASES) { k -> jour[k] * (1 - i / 9000f) } }
+        n.voir(600, true, 90f, 23) { noir }
+        assertEquals(0, n.voir(1800, false, 5f, 8) { i -> FloatArray(CASES) { k -> jour[k] * (i / 9000f) } }); assertEquals(0, n.voir(600, false, 0.1f, 10) { jour })
+        // Piece aux volets fermes, jamais vue de jour : rien.
+        val v = Jeu(); v.voir(600, false, 15f, 21) { jour }; v.voir(600, true, 90f, 23) { noir }; assertEquals(0, v.voir(600, true, 90f, 11) { noir })
     }
     @Test fun `un passage bref ou des phares ne donnent pas d'alerte`() {
         val j = Jeu(); j.voir(60) { jour }
