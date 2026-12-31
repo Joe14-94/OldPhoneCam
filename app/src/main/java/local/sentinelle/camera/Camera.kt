@@ -233,6 +233,16 @@ class Camera(private val contexte: Context, private val face: Face, private val 
     /** Partie de la vue a filmer. Prend effet a la reouverture de la camera, en meme temps que les masques qui lui correspondent. */
     @Volatile var cadrage = Cadrage.ENTIER
         set(v) { if (v != field) { field = v; h.post(relancer) } }
+    /** Vue entiere montree le temps de choisir un nouveau cadre. Les masques restent poses. */
+    private var visee = false
+    private val finVisee = Runnable { viser(false) }
+
+    /** A renouveler : sans nouvelle de la page pendant [VISEE_MAX], le cadre choisi revient. */
+    fun viser(actif: Boolean) { h.post {
+        h.removeCallbacks(finVisee)
+        if (actif) h.postDelayed(finVisee, VISEE_MAX)
+        if (visee != actif) { visee = actif; if (!cadrage.entier) relancer.run() } }
+    }
     /** Cadrage de la camera ouverte. Change seulement sur le fil « camera », pendant qu'elle est fermee. */
     @Volatile var enPlace = Cadrage.ENTIER; private set
     /** Part de l'image analysee que la video montre : « largeur,hauteur ». */
@@ -415,7 +425,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
             repere = actif?.let { Repere(it, vue, taille, L_VUE, H_VUE) }
             var source = taille; var fenetre = Fraction(0f, 0f, 1f, 1f)
             region = null; confirme = true; essais = 0; enPlace = Cadrage.ENTIER
-            val c = cadrage; val r = repere
+            val c = if (visee) Cadrage.ENTIER else cadrage; val r = repere
             if (!c.entier && actif != null && r != null) {
                 val libre = infos.get(CameraCharacteristics.SCALER_CROPPING_TYPE) == CameraCharacteristics.SCALER_CROPPING_TYPE_FREEFORM
                 val zoom = infos.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f
@@ -499,7 +509,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
                             }
                             demande = d
                             s.setRepeatingRequest(d.build(), mesures, h)
-                            etat = if (cadrage != enPlace) "camera active, cadrage impossible" else if (incrustation != null) "camera active" else "camera active, sans date dans l'image"
+                            etat = if (cadrage != enPlace && !visee) "camera active, cadrage impossible" else if (incrustation != null) "camera active" else "camera active, sans date dans l'image"
                             Log.i(TAG, "Camera ${face.code} active, $plage images/s, cadrage ${enPlace.texte}${if (enPlace.entier) "" else if (region != null) " par le capteur" else " par l'application"}")
                         } catch (e: Exception) { panne(e.javaClass.simpleName) }
                     }
@@ -985,6 +995,7 @@ class Camera(private val contexte: Context, private val face: Face, private val 
         private const val H_VUE = 480
         /** Sans reponse du modele dans ce delai, l'alerte part quand meme. */
         private const val REPONSE_MAX = 6_000L
+        private const val VISEE_MAX = 45_000L
         /** Au-dela, une video finie n'attend plus son analyse. */
         private const val ANALYSE_MAX = 10_000L
         /** Absence apres laquelle un nouveau passage redonne une alerte. */

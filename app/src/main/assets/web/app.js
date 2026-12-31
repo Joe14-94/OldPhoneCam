@@ -176,6 +176,11 @@ let journal = [], lignesJournal = 10;
 // Alertes montre ce journal dans son onglet Historique. Une ancienne version, un navigateur ou le téléphone-caméra le gardent ici.
 const journalAilleurs = !!(coffreAndroid && coffreAndroid.journal && coffreAndroid.journal());
 $('carteJournal').hidden = journalAilleurs;
+$('carteActivite').hidden = !journalAilleurs;
+if (journalAilleurs && coffreAndroid.ouvrirJournal) {
+  $('ouvrirJournal').hidden = false;
+  $('ouvrirJournal').addEventListener('click', () => coffreAndroid.ouvrirJournal());
+}
 async function montrerJournal() {
   if (journalAilleurs) return;
   const r = await appel('/api/connexions');
@@ -311,7 +316,7 @@ function pincer(boite, cible, { double = false, bouton = true, change = () => {}
   boite.classList.add('pincable'); cible.style.transformOrigin = '0 0';
   const placer = (z, x, y) => {
     const avant = e.z > 1;
-    e.z = Math.min(e.max, Math.max(1, z)); if (e.z < 1.02) e.z = 1;
+    e.z = Math.min(e.max, Math.max(1, z)); if (e.z < 1.02 || e.fige) e.z = 1;
     e.x = Math.min(0, Math.max(1 - e.z, x)); e.y = Math.min(0, Math.max(1 - e.z, y));
     cible.style.transform = e.z === 1 ? '' : `translate(${e.x * 100}%, ${e.y * 100}%) scale(${e.z})`;
     boite.classList.toggle('agrandi', e.z > 1);
@@ -374,37 +379,136 @@ function pincer(boite, cible, { double = false, bouton = true, change = () => {}
 /** Rectangle [x, y, l, h] de l'écran, en fractions, ramené au repère du capteur. */
 const versCapteur = ([x, y, l, h], angle) => angle === 90 ? [y, 1 - x - l, h, l] : angle === 180 ? [1 - x - l, 1 - y - h, l, h] : angle === 270 ? [1 - y - h, x, h, l] : [x, y, l, h];
 
-/** Choix de la partie filmée : ce qui reste visible à l'écran devient toute l'image de la caméra. */
-function modifierCadrage(f, face) {
+/** Le chemin inverse. */
+const versEcran = (r, angle) => versCapteur(r, (360 - angle) % 360);
+
+/**
+ * Cadre proportionnel, en fractions de la vue entière à l'écran : coin (x, y) et côté k. La vidéo, plus large que la photo, n'en montre
+ * que la part [l, h], centrée : c'est elle qui est dessinée, et que l'on tire par les coins.
+ */
+const Cadre = {
+  borner({ x, y, k }) {
+    k = Math.min(1, Math.max(.25, k));
+    return { x: Math.min(1 - k, Math.max(0, x)), y: Math.min(1 - k, Math.max(0, y)), k };
+  },
+  dessin: ({ x, y, k }, [l, h]) => [x + (1 - l) / 2 * k, y + (1 - h) / 2 * k, l * k, h * k],
+  /** Le centre reste en place, sauf au bord. */
+  zoomer: (c, f) => { const k = Math.min(1, Math.max(.25, c.k * f)); return Cadre.borner({ x: c.x + (c.k - k) / 2, y: c.y + (c.k - k) / 2, k }); },
+  /** Le coin [droite, bas] suit le point (px, py), le coin opposé ne bouge pas. */
+  tirer(c, part, [droite, bas], px, py) {
+    const [gx, gy, gl, gh] = Cadre.dessin(c, part);
+    const axe = (debut, taille, p, sens, n) => {
+      const ancre = sens ? debut : debut + taille;
+      return { ancre, voulu: (sens ? p - ancre : ancre - p) / n, max: (sens ? 1 - ancre : ancre) / ((1 + n) / 2) };
+    };
+    const a = axe(gx, gl, px, droite, part[0]), b = axe(gy, gh, py, bas, part[1]);
+    const k = Math.max(.25, Math.min(a.max, b.max, Math.max(a.voulu, b.voulu)));
+    const coin = (ancre, sens, n) => ancre - k * (sens ? (1 - n) / 2 : (1 + n) / 2);
+    return Cadre.borner({ x: coin(a.ancre, droite, part[0]), y: coin(b.ancre, bas, part[1]), k });
+  },
+  lire(texte, angle) { const [x, y, c] = texte.split(',').map(n => n / 1000), r = versEcran([x, y, c, c], angle); return { x: r[0], y: r[1], k: c }; },
+  ecrire({ x, y, k }, angle) {
+    const [cx, cy] = versCapteur([x, y, k, k], angle), c = Math.round(k * 1000), n = v => Math.min(1000 - c, Math.max(0, Math.round(v * 1000)));
+    return `${n(cx)},${n(cy)},${c}`;
+  },
+};
+
+/** Choix de la partie filmée : un cadre à déplacer et à agrandir, posé sur la vue entière. */
+async function modifierCadrage(f, face) {
   if (f.querySelector('.outils')) return;
-  arreterDirect(f);
-  const angle = +f.dataset.rotation, [cx, cy, cote] = f.dataset.cadrage.split(',').map(Number), [vl, vh] = f.dataset.visible.split(',').map(Number);
+  const ENTIER = '0,0,1000', actuel = f.dataset.voulu || f.dataset.cadrage, angle = +f.dataset.rotation;
   const legende = f.querySelector('figcaption'), d = f.querySelector('.cadre'), loupe = loupes.get(f);
-  const bandes = document.createElement('div'), outils = document.createElement('div'), aide = document.createElement('p'), actions = document.createElement('div');
-  loupe.entier(); loupe.max = cote / 250;
-  const [l, h] = angle % 180 ? [vh, vl] : [vl, vh];
-  bandes.className = 'bandes'; bandes.style.left = (1 - l) * 50 + '%'; bandes.style.top = (1 - h) * 50 + '%'; bandes.style.width = l * 100 + '%'; bandes.style.height = h * 100 + '%';
-  aide.className = 'aide';
-  aide.textContent = 'Écartez deux doigts, puis déplacez l\'image : la partie claire sera filmée. Ce qui est hors cadre ne sera ni filmé ni surveillé. Les masques restent sur les mêmes lieux.'
-    + (cote < 1000 ? ' Pour élargir, revenez d\'abord à la vue entière.' : '');
-  const bouton = (texte, classe, action, nom) => { const b = document.createElement('button'); b.textContent = texte; b.className = classe; if (nom) b.setAttribute('aria-label', nom); b.addEventListener('click', action); actions.append(b); return b; };
-  const finir = () => { bandes.remove(); outils.remove(); legende.hidden = false; loupe.entier(); loupe.max = 6; };
-  const envoyer = async t => {
-    const r = await appel('/api/cadrage/' + face, t);
-    if (r.ok) { finir(); montrerEtat(await r.json()); } else aide.textContent = 'Cadrage non enregistré.';
+  const zone = document.createElement('div'), outils = document.createElement('div'), aide = document.createElement('p'), taille = document.createElement('p'), actions = document.createElement('div');
+  const AIDE = 'Glissez le cadre avec un doigt. Tirez un coin pour changer sa taille : il garde les proportions de la vidéo. Ce qui est hors cadre ne sera ni filmé ni surveillé. Pendant ce réglage, la caméra filme la vue entière ; les masques restent en place.';
+  let part = [1, 1], c = null, geste = null, fini = false;
+  const dessiner = () => {
+    const [x, y, l, h] = Cadre.dessin(c, part);
+    zone.style.left = x * 100 + '%'; zone.style.top = y * 100 + '%'; zone.style.width = l * 100 + '%'; zone.style.height = h * 100 + '%';
+    taille.textContent = c.k > .995 ? 'Vue entière' : `Agrandi ×${(1 / c.k).toFixed(1).replace('.', ',')}`;
   };
-  bouton('Filmer ce cadre', '', () => {
-    if (loupe.z === 1) { aide.textContent = 'Agrandissez d\'abord l\'image, avec deux doigts ou le bouton +.'; return; }
-    const k = 1 / loupe.z, [x, y] = versCapteur([-loupe.x * k, -loupe.y * k, k, k], angle);
-    const c = Math.min(1000, Math.max(250, Math.round(cote * k))), borne = v => Math.min(1000 - c, Math.max(0, Math.round(v)));
-    envoyer(`${borne(cx + x * cote)},${borne(cy + y * cote)},${c}`);
+  const poser = n => { if (c) { c = n; dessiner(); } };
+  const finir = () => { fini = true; zone.remove(); outils.remove(); legende.hidden = false; loupe.fige = false; };
+  const bouton = (texte, classe, action, nom) => { const b = document.createElement('button'); b.textContent = texte; b.className = classe; if (nom) b.setAttribute('aria-label', nom); b.addEventListener('click', action); actions.append(b); return b; };
+  const envoyer = async t => {
+    try {
+      const r = await appel('/api/cadrage/' + face, t);
+      if (r.ok) { finir(); montrerEtat(await r.json()); return; }
+    } catch { /* message ci-dessous */ }
+    aide.textContent = 'Cadrage non enregistré. Réessayez.';
+  };
+  const reglage = [
+    bouton('Filmer ce cadre', '', () => envoyer(Cadre.ecrire(c, angle))),
+    bouton('Plus serré', 'second', () => poser(Cadre.zoomer(c, .8)), 'Réduire le cadre'),
+    bouton('Plus large', 'second', () => poser(Cadre.zoomer(c, 1.25)), 'Agrandir le cadre'),
+  ];
+  if (actuel !== ENTIER) bouton('Vue entière', 'second', () => envoyer(ENTIER));
+  bouton('Annuler', 'second', () => { finir(); appel('/api/viser/' + face, '0').then(async r => { if (r.ok) montrerEtat(await r.json()); }).catch(() => {}); });
+  const montrer = oui => { zone.hidden = !oui; for (const b of reglage) b.disabled = !oui; };
+
+  zone.className = 'bandes'; zone.tabIndex = 0; zone.setAttribute('role', 'group');
+  zone.setAttribute('aria-label', 'Partie filmée. Flèches pour déplacer, plus et moins pour changer la taille.');
+  for (const coin of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    const p = document.createElement('i');
+    p.className = 'poignee' + (coin[0] ? ' droite' : '') + (coin[1] ? ' bas' : ''); p.dataset.coin = coin.join(''); zone.append(p);
+  }
+  const point = e => { const r = d.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+  zone.addEventListener('pointerdown', e => {
+    if (geste || !c) return;
+    e.preventDefault(); zone.focus({ preventScroll: true }); zone.setPointerCapture(e.pointerId);
+    const p = point(e), [x, y, l, h] = Cadre.dessin(c, part), coin = e.target.dataset.coin && [...e.target.dataset.coin].map(Number);
+    // Écart entre le doigt et le coin : le cadre ne saute pas au premier contact.
+    geste = { id: e.pointerId, p, depart: c, coin, ecart: coin && [x + coin[0] * l - p[0], y + coin[1] * h - p[1]] };
   });
-  bouton('+', 'second', () => loupe.autour(loupe.z * 1.25, .5, .5), 'Agrandir');
-  bouton('−', 'second', () => loupe.autour(loupe.z / 1.25, .5, .5), 'Réduire');
-  if (cote < 1000) bouton('Vue entière', 'second', () => envoyer('0,0,1000'));
-  bouton('Annuler', 'second', finir);
-  actions.className = 'actions'; outils.className = 'outils'; outils.append(aide, actions);
-  d.append(bandes); legende.hidden = true; f.append(outils);
+  zone.addEventListener('pointermove', e => {
+    if (!geste || e.pointerId !== geste.id) return;
+    const p = point(e), g = geste;
+    poser(g.coin ? Cadre.tirer(g.depart, part, g.coin, p[0] + g.ecart[0], p[1] + g.ecart[1])
+      : Cadre.borner({ ...g.depart, x: g.depart.x + p[0] - g.p[0], y: g.depart.y + p[1] - g.p[1] }));
+  });
+  for (const n of ['pointerup', 'pointercancel']) zone.addEventListener(n, e => { if (geste && e.pointerId === geste.id) geste = null; });
+  zone.addEventListener('keydown', e => {
+    const pas = { ArrowLeft: [-.02, 0], ArrowRight: [.02, 0], ArrowUp: [0, -.02], ArrowDown: [0, .02] }[e.key];
+    if (!c) return;
+    if (pas) poser(Cadre.borner({ ...c, x: c.x + pas[0], y: c.y + pas[1] }));
+    else if (e.key === '+' || e.key === '=') poser(Cadre.zoomer(c, 1.05));
+    else if (e.key === '-') poser(Cadre.zoomer(c, .95));
+    else return;
+    e.preventDefault();
+  });
+
+  arreterDirect(f); loupe.entier(); loupe.fige = true; montrer(false);
+  aide.className = 'aide'; aide.setAttribute('role', 'status'); aide.textContent = 'La caméra passe à la vue entière…';
+  taille.className = 'aide'; actions.className = 'actions'; outils.className = 'outils'; outils.append(aide, taille, actions);
+  d.append(zone); legende.hidden = true; f.append(outils);
+
+  // Tant que ce réglage est ouvert, la page redemande la vue entière. Page fermée ou cachée : la caméra revient seule au cadre choisi.
+  let demandee = 0, vues = 0, attendu = Date.now();
+  const image = f.querySelector('img'), compter = () => { vues++; };
+  image.addEventListener('load', compter);
+  while (!fini && ouvert && f.isConnected) {
+    try {
+      const pret = !zone.hidden;
+      if (!document.hidden && (!pret || Date.now() - demandee > 15000)) {
+        if (Date.now() - demandee > 15000) { await appel('/api/viser/' + face, '1'); demandee = Date.now(); }
+        const r = await appel('/api/etat');
+        if (fini) break;
+        if (r.ok) montrerEtat(await r.json());
+      }
+      const entiere = f.dataset.cadrage === ENTIER && f.dataset.active === '1';
+      if (!entiere) { vues = 0; if (pret) { montrer(false); geste = null; attendu = Date.now(); aide.textContent = 'La caméra passe à la vue entière…'; } }
+      // La première photo reçue peut encore montrer l'ancien cadre.
+      else if (!pret && (vues >= 2 || actuel === ENTIER && image.src)) {
+        const [vl, vh] = f.dataset.visible.split(',').map(Number);
+        part = angle % 180 ? [vh, vl] : [vl, vh];
+        if (!c) c = actuel === ENTIER ? { x: .15, y: .15, k: .7 } : Cadre.borner(Cadre.lire(actuel, angle));
+        aide.textContent = AIDE; montrer(true); dessiner();
+      }
+    } catch { /* signalé par boucleEtat */ }
+    if (zone.hidden && Date.now() - attendu > 20000) aide.textContent = 'La vue entière n\'arrive pas. Patientez, ou touchez « Annuler ».';
+    await pause(500);
+  }
+  image.removeEventListener('load', compter);
+  if (!fini) finir();
 }
 
 /** Quadrillage posé sur l'image et tourné avec elle : les cases restent dans le repère du capteur. */
@@ -534,7 +638,7 @@ $('texteVideos').textContent = `${k.clips} · ${go(k.octets)} sur ${go(k.octetsM
     son.hidden = !s.sonVideo || s.etatMicro !== 'actif' || !window.MediaSource;
     if (son.hidden && son.getAttribute('aria-pressed') === 'true') ecouterDirect(f, false);
     if (c.voulu && c.voulu !== cadrage && c.etat === 'ouverture') f.querySelector('span').textContent = NOMS[c.face] + ' : cadrage en cours…';
-    f.dataset.cadrage = cadrage; f.dataset.visible = (c.visible || [1, 1]).join(','); f.dataset.rotation = c.rotation;
+    f.dataset.cadrage = cadrage; f.dataset.voulu = c.voulu || cadrage; f.dataset.active = c.etat.startsWith('camera active') ? '1' : ''; f.dataset.visible = (c.visible || [1, 1]).join(','); f.dataset.rotation = c.rotation;
     f.dataset.zones = c.zones; f.dataset.voile = c.voile || '0'.repeat(192);
   }
   $('enregistrer').disabled = !s.arme;

@@ -95,9 +95,10 @@ class Journal : Activity() {
         super.onCreate(etat)
         page = Page(this)
         famille = Famille.entries.getOrElse(etat?.getInt("famille") ?: 0) { Famille.TOUT }
-        camera = etat?.getString("camera")
+        val voulue = if (etat == null) intent.getStringExtra(ACTIVITE) else null
+        camera = etat?.getString("camera") ?: voulue
         montrees = etat?.getInt("montrees") ?: LOT
-        activite = etat?.getBoolean("activite") ?: false
+        activite = etat?.getBoolean("activite") ?: (voulue != null)
         tri = Activite.Tri.entries.getOrElse(etat?.getInt("tri") ?: 0) { Activite.Tri.TOUT }
     }
 
@@ -238,5 +239,9 @@ class Journal : Activity() {
         }
     }
 
-    companion object { private const val LOT = 40 }
+    companion object {
+        private const val LOT = 40
+        /** Camera dont il faut montrer d'abord les acces et l'activite. */
+        const val ACTIVITE = "activite"
+    }
 }

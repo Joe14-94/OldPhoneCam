@@ -93,7 +93,14 @@ figcaption .actions .lien { flex: 0 0 auto; padding-left: 10px; padding-right: 1
 .cadre:focus-visible { outline: 3px solid var(--action); outline-offset: -3px; }
 .reduire { position: absolute; top: 10px; left: 10px; min-height: 44px; padding: 6px 14px; background: rgba(16, 21, 34, .8); color: #fff; z-index: 2; }
 /* Haut et bas de la photo que la vidéo, plus large, ne montre pas. */
-.bandes { position: absolute; box-shadow: 0 0 0 2000px rgba(0, 0, 0, .6); outline: 2px solid #fff; pointer-events: none; }
+.bandes { position: absolute; box-shadow: 0 0 0 2000px rgba(0, 0, 0, .6); outline: 2px solid #fff; touch-action: none; cursor: move; z-index: 1; }
+.bandes[hidden] { display: none; }
+.bandes:focus-visible { outline: 3px solid var(--action); }
+/* Le coin visible est petit, la partie à toucher est large. */
+.poignee { position: absolute; top: 0; left: 0; width: 44px; height: 44px; max-width: 33%; max-height: 33%; border: solid #fff; border-width: 5px 0 0 5px; touch-action: none; cursor: nwse-resize; }
+.poignee.droite { left: auto; right: 0; border-width: 5px 5px 0 0; cursor: nesw-resize; }
+.poignee.bas { top: auto; bottom: 0; border-width: 0 0 5px 5px; cursor: nesw-resize; }
+.poignee.droite.bas { border-width: 0 5px 5px 0; cursor: nwse-resize; }
 .outils { padding: 12px 18px 18px; }
 .grille { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(16, 1fr); grid-template-rows: repeat(12, 1fr); touch-action: none; }
 .grille button { min-height: 0; padding: 0; border: 1px solid rgba(255, 255, 255, .45); border-radius: 0; background: rgba(0, 0, 0, .55); transition: none; }

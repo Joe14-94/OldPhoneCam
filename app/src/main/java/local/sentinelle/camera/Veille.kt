@@ -320,7 +320,8 @@ class Veille : Service(), Appareil {
     override fun voir(v: Vision) { reglages.vision = v; cameras.values.forEach { it.vision = v } }
     override fun trier(tri: Tri) { reglages.tri = tri; cameras.values.forEach { it.tri = tri } }
     override fun masquer(face: Face, v: Voile) { reglages.masquer(face, v); cameras[face]?.voile = v }
-    override fun cadrer(face: Face, c: Cadrage) { reglages.cadrer(face, c); cameras[face]?.cadrage = c }
+    override fun cadrer(face: Face, c: Cadrage) { reglages.cadrer(face, c); cameras[face]?.let { it.cadrage = c; it.viser(false) } }
+    override fun viser(face: Face, actif: Boolean) { cameras[face]?.viser(actif) }
     override fun focaliser(face: Face, n: Nettete) { reglages.focaliser(face, n); cameras[face]?.nettete = n }
     override fun delimiter(face: Face, zones: Zones) { reglages.delimiter(face, zones); cameras[face]?.zones = zones }
     /** Copie hors de l'application : Android ne lit la version que dans un vrai fichier. */

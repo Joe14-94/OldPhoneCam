@@ -803,6 +803,10 @@ class Pont(private val contexte: Context, private val ici: Boolean, private val 
     @JavascriptInterface
     fun journal() = !ici
 
+    /** Ouvre l'Historique d'Alertes sur les acces et l'activite de cette camera. */
+    @JavascriptInterface
+    fun ouvrirJournal() { if (!ici) contexte.startActivity(Intent(contexte, Journal::class.java).putExtra(Journal.ACTIVITE, id)) }
+
     @JavascriptInterface
     fun version(): String = Installation.nom(contexte)
 

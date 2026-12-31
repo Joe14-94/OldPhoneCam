@@ -1,5 +1,12 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.31.0
+
+### Améliorations
+
+- **Recadrage :** un cadre se déplace et se redimensionne au doigt sur toute l'image, dans tous les sens, en gardant ses proportions. « Filmer ce cadre » l'enregistre, « Annuler » garde l'ancien. L'image se coupe environ une seconde à l'ouverture et à la validation. Pendant le réglage, la caméra filme l'image entière ; les masques restent actifs.
+- **Accès et activité :** un bouton dans les réglages de chaque caméra ouvre directement son journal des connexions, des refus et des activations.
+
 ## 0.30.1
 
 ### Améliorations

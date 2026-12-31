@@ -691,6 +691,8 @@ class ServeurTest {
         override fun masquer(face: Face, v: Voile) { voiles[face] = v }
         val cadres = java.util.concurrent.ConcurrentHashMap<Face, Cadrage>()
         override fun cadrer(face: Face, c: Cadrage) { cadres[face] = c }
+        @Volatile var visee: Pair<Face, Boolean>? = null
+        override fun viser(face: Face, actif: Boolean) { visee = face to actif }
         val nettetes = java.util.concurrent.ConcurrentHashMap<Face, Nettete>()
         override fun focaliser(face: Face, n: Nettete) { nettetes[face] = n }
         override fun delimiter(face: Face, zones: Zones) { this.zones[face] = zones }
@@ -986,6 +988,8 @@ class ServeurTest {
         assertTrue(post(p, "/api/voile/avant", "1" + "0".repeat(191), auth).startsWith("HTTP/1.1 200")); assertEquals('1', a.voiles[Face.AVANT]!!.texte[0])
         assertTrue(post(p, "/api/cadrage/avant", "100,200,500").startsWith("HTTP/1.1 401")); assertTrue(post(p, "/api/cadrage/avant", "600,0,500", auth).startsWith("HTTP/1.1 400"))
         assertTrue(post(p, "/api/cadrage/avant", "100,200,500", auth).startsWith("HTTP/1.1 200")); assertEquals(Cadrage(100, 200, 500), a.cadres[Face.AVANT])
+        assertTrue(post(p, "/api/viser/zoom", "1").startsWith("HTTP/1.1 401")); assertTrue(post(p, "/api/viser/zoom", "2", auth).startsWith("HTTP/1.1 400")); assertNull(a.visee)
+        assertTrue(post(p, "/api/viser/zoom", "1", auth).startsWith("HTTP/1.1 200")); assertEquals(Face.ZOOM to true, a.visee)
         assertTrue(post(p, "/api/zones/avant", "01".repeat(96), auth).startsWith("HTTP/1.1 200"))
         assertEquals(Zones.lire("01".repeat(96))!!.texte, a.zones[Face.AVANT]!!.texte)
         for (t in listOf("", "4", "0,5", "5,7", "61,5", "-5,5", "5,5,5", "a,b"))

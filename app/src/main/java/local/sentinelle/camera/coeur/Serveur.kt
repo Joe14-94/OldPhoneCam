@@ -84,6 +84,8 @@ interface Appareil {
     fun delimiter(face: Face, zones: Zones)
     /** Choisit la partie filmee par cette camera. */
     fun cadrer(face: Face, c: Cadrage)
+    /** Montre un moment la vue entiere, pour choisir un cadre. */
+    fun viser(face: Face, actif: Boolean)
     /** Mise au point automatique ou bloquee a une distance. */
     fun focaliser(face: Face, n: Nettete)
     fun alertesEmbarquee(): Paquet?
@@ -315,6 +317,8 @@ class Serveur(
                     Face.entries.first { it.code == r.chemin.substringAfterLast('/') }, Voile.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/cadrage/arriere", "/api/cadrage/zoom", "/api/cadrage/avant" -> appareil.cadrer(
                     faceDe(r.chemin), Cadrage.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
+                "/api/viser/arriere", "/api/viser/zoom", "/api/viser/avant" -> appareil.viser(
+                    faceDe(r.chemin), when (String(r.corps)) { "1" -> true; "0" -> false; else -> return texte(400, "Requete invalide") })
                 "/api/nettete/arriere", "/api/nettete/zoom", "/api/nettete/avant" -> appareil.focaliser(
                     faceDe(r.chemin), Nettete.lire(String(r.corps)) ?: return texte(400, "Requete invalide"))
                 "/api/zones/arriere", "/api/zones/zoom", "/api/zones/avant" -> appareil.delimiter(
