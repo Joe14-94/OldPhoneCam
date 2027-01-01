@@ -24,6 +24,7 @@ import local.sentinelle.camera.coeur.Alertes
 import local.sentinelle.camera.coeur.Avis
 import local.sentinelle.camera.coeur.Parc
 import local.sentinelle.camera.coeur.Recu
+import local.sentinelle.camera.coeur.Retour
 import local.sentinelle.camera.coeur.Vigie
 import local.sentinelle.commun.Installation
 import org.json.JSONObject
@@ -128,6 +129,8 @@ class Ecoute : Service() {
                     // Juste le temps d'envoyer la demande : la reponse de la camera reveille le telephone.
                     veille.acquire(if (liaison == null || debutPanne != 0L) 20_000 else 2_500)
                     val liaison = this.liaison ?: Liaison(route.adresse(), r.empreinte).also { this.liaison = it }
+                    // La demande d'alertes peut attendre 50 secondes sans rien dire : ce contact-ci repond tout de suite.
+                    if (joignable != true) r.retour?.let { liaison.version(); if (it.cause == Retour.ALERTES) revenue(r); joignable = true; montrerEtat() }
                     attente = SystemClock.elapsedRealtime()
                     val rep = try { liaison.appeler("/api/alertes/$instance/$numero", entetes = mapOf("X-Alertes" to r.jeton), attenteMs = 70_000) } finally { attente = 0 }
                     veille.acquire(60_000)
@@ -145,6 +148,8 @@ class Ecoute : Service() {
                         garder(Avis.RETOUR)
                         alerter(3, "infos", "La caméra répond de nouveau", heure(System.currentTimeMillis()), HISTORIQUE)
                     }
+                    // La camera repond encore un peu avant de redemarrer : seule une nouvelle instance prouve son retour.
+                    if (instance != j.getString("instance")) revenue(r)
                     joignable = true
                     debutPanne = 0
                     // Une camera d'avant la version 0.17.0 ne donne pas cette information.
@@ -196,7 +201,7 @@ class Ecoute : Service() {
                     montrerEtat()
                     if (vigie.echec(maintenant, enLigne) == Vigie.Avis.SILENCE) {
                         garder(Avis.SILENCE)
-                        alerter(2, "alertes", "La caméra ne répond plus", "Coupure de courant, ou de réseau possible.", HISTORIQUE)
+                        alerter(2, "alertes", "La caméra ne répond plus", if (r.retour?.normal(System.currentTimeMillis()) == true) "Une mise à jour vient d'avoir lieu : son retour peut prendre plusieurs minutes." else "Coupure de courant, ou de réseau possible.", HISTORIQUE)
                     }
                     try { synchronized(signal) { signal.wait(pause) } } catch (_: InterruptedException) { return }
                     pause = minOf(if (maintenant - debutPanne < EVEIL_PANNE) 15_000 else 60_000, pause * 2)
@@ -265,9 +270,16 @@ class Ecoute : Service() {
             }
         }
 
+        /** La camera repond apres une mise a jour : la duree de la coupure va dans l'historique. */
+        private fun revenue(r: Reglages) {
+            val m = (r.retour ?: return).mesure(System.currentTimeMillis(), route.parTor)
+            r.retour = null
+            if (m != null) { Log.i(TAG, "Retour apres mise a jour : $m"); garder(Avis.REVENUE, m) }
+        }
+
         /** Notification creee par ce telephone. Gardee meme si les notifications de cette camera sont coupees. */
-        private fun garder(type: String) {
-            try { Avis.creer(type, System.currentTimeMillis())?.let { Historiques.de(this@Ecoute, id).ajouter(listOf(it)) } } catch (e: Exception) { Log.w(TAG, "Historique non ecrit", e) }
+        private fun garder(type: String, precision: String = "") {
+            try { Avis.creer(type, System.currentTimeMillis(), precision)?.let { Historiques.de(this@Ecoute, id).ajouter(listOf(it)) } } catch (e: Exception) { Log.w(TAG, "Historique non ecrit", e) }
         }
 
         /** Page a ouvrir : la photo de l'alerte, ou la liste des videos si la camera date d'avant la version 0.19.0. */
@@ -372,7 +384,8 @@ class Ecoute : Service() {
         private val suivis = java.util.concurrent.ConcurrentHashMap<String, Suivi>()
         fun etatDe(c: Context, id: String): Parc.Etat {
             val r = Reglages(c, id); val s = suivis[id]
-            return Parc.Etat(r.nom, s?.joignable, s?.arme, Route.de(c, id).parTor, r.refuse, s?.batterie, s?.secteur, r.muette, s?.consultation == true)
+            return Parc.Etat(r.nom, s?.joignable, s?.arme, Route.de(c, id).parTor, r.refuse, s?.batterie, s?.secteur, r.muette, s?.consultation == true,
+                r.retour?.takeIf { it.normal(System.currentTimeMillis()) }?.statut)
         }
         private const val REFUSE = 4
         private const val HISTORIQUE = "historique"
@@ -398,6 +411,10 @@ class Reveil : BroadcastReceiver() {
         if (i.action == Intent.ACTION_MY_PACKAGE_REPLACED && Commun(c).suivie) {
             Commun(c).suivie = false
             Installation.avertir(c, Avis.FAITE, "Alertes est à jour", "Version ${Installation.nom(c)} installée. Touchez pour ouvrir.", Intent(c, Ecran::class.java), Installation.nom(c))
+        }
+        // Alertes relance sa liaison avec chaque camera. Celle qui redemarre elle-meme garde sa propre mesure.
+        if (i.action == Intent.ACTION_MY_PACKAGE_REPLACED) for (id in Cameras.liste(c)) Reglages(c, id).let {
+            if (!it.refuse && it.retour?.ecoule(System.currentTimeMillis()) == null) it.retour = Retour(Retour.ALERTES, System.currentTimeMillis())
         }
         if (Cameras.liste(c).all { Reglages(c, it).refuse }) return
         programmer(c)

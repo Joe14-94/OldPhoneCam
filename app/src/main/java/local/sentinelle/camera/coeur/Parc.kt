@@ -22,13 +22,15 @@ object Parc {
 
     class Etat(val nom: String, val joignable: Boolean?, val arme: Boolean?, val parTor: Boolean, val refuse: Boolean = false, val batterie: Int? = null, val secteur: Boolean? = null,
         /** Notifications de cette camera coupees sur ce telephone. */ val muette: Boolean = false,
-        /** Ce telephone regarde, mais ne peut rien changer sur la camera. */ val consultation: Boolean = false)
+        /** Ce telephone regarde, mais ne peut rien changer sur la camera. */ val consultation: Boolean = false,
+        /** Absence attendue apres une mise a jour : ce qu'il faut dire a la place d'une panne. */ val retour: String? = null)
 
     /** Etat court pour le tableau de bord. Second element : tout va bien, un probleme, ou null si on ne sait pas encore. */
     fun statut(e: Etat): Pair<String, Boolean?> {
         val voie = if (e.parTor) "par Tor" else "en Wi-Fi"
         return when {
             e.refuse -> "● Plus reliée à ce téléphone" to false
+            e.joignable != true && e.retour != null -> "● ${e.retour}" to null
             e.joignable == false -> "● Injoignable" to false
             e.joignable == null -> "● Connexion…" to null
             e.arme == false -> "● Désactivée, $voie" to false
@@ -63,6 +65,7 @@ object Parc {
         if (e != null) return when {
             e.refuse -> "Ce téléphone n'est plus relié à la caméra"
             e.joignable == true -> (if (e.parTor) "Liaison active par Tor" else "Liaison active") + if (e.arme == false) ", surveillance désactivée" else ""
+            e.joignable != true && e.retour != null && enLigne -> "${e.retour}…"
             e.joignable == false -> if (enLigne) "Caméra injoignable, nouvel essai…" else "Ce téléphone est hors ligne"
             else -> "Connexion à la caméra…"
         } + if (e.muette && !e.refuse) " · notifications coupées" else ""
@@ -71,9 +74,10 @@ object Parc {
         if (!enLigne && absentes.isNotEmpty()) return "Ce téléphone est hors ligne"
         val t = ArrayList<String>()
         fun dire(x: List<Etat>, quoi: String) { if (x.isNotEmpty()) t += x.joinToString { it.nom } + " : " + quoi }
-        dire(absentes, "injoignable")
+        dire(absentes.filter { it.retour == null }, "injoignable")
+        l.filter { it.joignable != true && !it.refuse && it.retour != null }.groupBy { it.retour!! }.forEach { (quoi, x) -> dire(x, quoi.replaceFirstChar { it.lowercase() }) }
         dire(l.filter { it.refuse }, "plus reliée")
-        dire(l.filter { it.joignable == null && !it.refuse }, "connexion…")
+        dire(l.filter { it.joignable == null && !it.refuse && it.retour == null }, "connexion…")
         dire(l.filter { it.joignable == true && it.arme == false }, "désactivée")
         dire(l.filter { it.muette && !it.refuse }, "notifications coupées")
         return if (t.isEmpty()) "${l.size} caméras reliées" else t.joinToString(". ")

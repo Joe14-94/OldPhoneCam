@@ -9,6 +9,7 @@ import local.sentinelle.camera.coeur.Activite
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Invitation
 import local.sentinelle.camera.coeur.Parc
+import local.sentinelle.camera.coeur.Retour
 import local.sentinelle.camera.coeur.X25519
 import local.sentinelle.camera.coeur.base32
 import local.sentinelle.camera.coeur.depuisHex
@@ -123,6 +124,8 @@ class Commun(c: Context) {
 
 /** Reglages et acces d'une camera. */
 class Reglages(c: Context, val id: String) {
+    /** Retour attendu apres une mise a jour, ou null. */
+    var retour: Retour? get() = Retour.lire(p.getString("retour", null)); set(v) { p.edit().putString("retour", v?.ecrire()).commit() }
     private val p = c.getSharedPreferences(Cameras.fichier(id), Context.MODE_PRIVATE)
     /** Nom choisi sur ce telephone : la camera ne le connait pas. */
     var nom: String get() = p.getString("nom", null) ?: "Caméra 1"; set(v) { p.edit().putString("nom", v).apply() }

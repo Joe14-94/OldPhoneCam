@@ -73,7 +73,9 @@ object Avis {
     const val PRETE = "majprete"
     const val REFUSEE = "majrefusee"
     const val FAITE = "majfaite"
-    private val VERSIONS = setOf(NOUVELLE, RESTE, PRETE, REFUSEE, FAITE)
+    /** Retour apres une mise a jour, avec la duree de la coupure. */
+    const val REVENUE = "revenue"
+    private val VERSIONS = setOf(NOUVELLE, RESTE, PRETE, REFUSEE, FAITE, REVENUE)
 
     fun deVersion(type: String) = type in VERSIONS
 
@@ -90,6 +92,7 @@ object Avis {
             RESTE -> "Il reste Alertes à mettre à jour"
             PRETE -> "Mise à jour prête"
             REFUSEE -> "Mise à jour refusée"
+            REVENUE -> Retour.titre(version) ?: "Liaison rétablie après une mise à jour"
             FAITE -> "Alertes est à jour" + if (v.isEmpty()) "" else ", version $v"
             else -> null
         }

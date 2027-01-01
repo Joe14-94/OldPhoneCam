@@ -48,6 +48,7 @@ import android.widget.TextView
 import local.sentinelle.camera.coeur.Coffre
 import local.sentinelle.camera.coeur.Invitation
 import local.sentinelle.camera.coeur.Parc
+import local.sentinelle.camera.coeur.Retour
 import local.sentinelle.camera.coeur.Versions
 import local.sentinelle.camera.coeur.hex
 import local.sentinelle.commun.Explications
@@ -104,8 +105,8 @@ class Ecran : Activity() {
 
     private fun liaison(e: Parc.Etat) = if (e.refuse) "● Ce téléphone n'est plus relié à la caméra" to Page.Ton.ALERTE else when (e.joignable) {
         true -> (if (e.parTor) "● Connectée à distance, par Tor" else "● Connectée en Wi-Fi") to Page.Ton.BON
-        false -> "● Caméra injoignable" to Page.Ton.ALERTE
-        null -> "● Connexion…" to Page.Ton.NEUTRE
+        false -> e.retour?.let { "● $it" to Page.Ton.NEUTRE } ?: ("● Caméra injoignable" to Page.Ton.ALERTE)
+        null -> "● ${e.retour ?: "Connexion…"}" to Page.Ton.NEUTRE
     }
 
     private fun liaisonAvec(id: String) = Liaison(Route.de(this, id).adresse(), Reglages(this, id).empreinte)
@@ -537,7 +538,9 @@ class Ecran : Activity() {
             val b = Parc.batterie(e)
             if (r.batterie.text.toString() != b?.first.orEmpty()) page.imager(r.batterie, b?.first.orEmpty(), R.drawable.batterie, if (e.secteur == true) R.drawable.prise else 0, b?.second == true)
             val v = versions[r.id]
+            val absence = if (e.joignable == true || e.refuse) "" else Reglages(this, r.id).retour?.message(System.currentTimeMillis()).orEmpty()
             val ligne = when {
+                absence.isNotEmpty() -> absence
                 v == null -> if (r.id in lectures) "Lecture de la version…" else "Version inconnue : la caméra n'a pas répondu"
                 r.id in retard -> "Version ${v.nom}, la ${p?.nom} est disponible"
                 else -> "Version ${v.nom}"
@@ -618,6 +621,7 @@ class Ecran : Activity() {
                             val refus = l.mettreAJour(apk, jeton, Chantier.mesurer("Étape 2 sur 3 : envoi à « ${r.nom} »", apk.size.toLong()).let { note ->
                                 { n -> if (n < apk.size) note(n) else Chantier.etape("Étape 2 sur 3 : « ${r.nom} » vérifie le fichier") } })
                             if (refus != null) bilans[id] = "refusée, $refus"
+                            if (refus == null) r.retour = Retour(Retour.CAMERA, System.currentTimeMillis())
                             refus == null
                         } catch (e: Exception) { bilans[id] = "échec, ${raison(e, "la liaison a été coupée. Réessayez.")}"; false }
                     }
@@ -915,7 +919,7 @@ class Vue : Activity() {
         val rubrique = intent.getStringExtra(RUBRIQUE) ?: "direct"
         val alerte = Ecoute.ALERTE.matchEntire(rubrique)
         val attente = TextView(this).apply {
-            text = CONTACT; textSize = 18f; gravity = Gravity.CENTER
+            text = patience(CONTACT); textSize = 18f; gravity = Gravity.CENTER
             setTextColor(getColor(R.color.doux)); setBackgroundColor(getColor(R.color.fond))
         }
         // Photo deja recue avec la notification : visible sans attendre la camera.
@@ -955,7 +959,7 @@ class Vue : Activity() {
                     if (!q.isForMainFrame) return
                     enPanne = true
                     voile.visibility = View.VISIBLE
-                    attente.text = "Caméra injoignable.\nTouchez pour réessayer."
+                    attente.text = patience("Caméra injoignable.") + "\nTouchez pour réessayer."
                 }
                 @SuppressLint("WebViewClientOnReceivedSslError")
                 override fun onReceivedSslError(v: WebView, h: SslErrorHandler, e: SslError) {
@@ -992,7 +996,7 @@ class Vue : Activity() {
             // Seule la page de la camera, au certificat verifie, peut etre chargee ici.
             addJavascriptInterface(pont, "Telechargement")
         }
-        attente.setOnClickListener { if (enPanne) { enPanne = false; attente.text = CONTACT; web?.loadUrl(depart) } }
+        attente.setOnClickListener { if (enPanne) { enPanne = false; attente.text = patience(CONTACT); web?.loadUrl(depart) } }
         val contenu = FrameLayout(this).apply { addView(web); addView(voile, ViewGroup.LayoutParams(-1, -1)) }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(getColor(R.color.fond))
@@ -1010,6 +1014,10 @@ class Vue : Activity() {
         // Le jeton suit ce telephone, meme si l'adresse de la camera a change (Wi-Fi ou Tor).
         else CookieManager.getInstance().setCookie(racine, "sentinelle=${acces.first}; Path=/; Max-Age=34560000; Secure; HttpOnly; SameSite=Strict") { web?.loadUrl(depart) }
     }
+
+    /** Apres une mise a jour, dit pourquoi la camera tarde ; sinon [sinon]. */
+    private fun patience(sinon: String): String = if (camera != null || Ecoute.etatDe(this, id).joignable == true) sinon
+        else Reglages(this, id).retour?.message(System.currentTimeMillis())?.ifEmpty { null } ?: sinon
 
     override fun onStart() { super.onStart(); ouvertes++; if (camera == null) Route.de(this, id).occupe = true }
     override fun onStop() {

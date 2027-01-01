@@ -1,5 +1,12 @@
 # Nouveautés d'OldPhoneCam
 
+## 0.32.0
+
+### Améliorations
+
+- **Après une mise à jour :** tant que la caméra n'est pas revenue, Alertes affiche qu'elle redémarre et depuis combien de temps, au lieu de « Injoignable ». À distance, par Tor, l'accès peut prendre plusieurs minutes. Sans réponse après 30 minutes, Alertes le signale.
+- **Durée de la coupure :** l'historique indique combien de temps la liaison a mis à revenir après la mise à jour de la caméra, ou après celle d'Alertes. La première mesure pour la caméra viendra avec la mise à jour suivante.
+
 ## 0.31.0
 
 ### Améliorations
